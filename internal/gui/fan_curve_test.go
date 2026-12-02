@@ -240,12 +240,12 @@ func TestFanCurveCardSliderFullWidth(t *testing.T) {
 	}
 }
 
-func fanCurveCyanPixels(img *image.RGBA, area image.Rectangle) int {
+func fanCurveAccentPixels(img *image.RGBA, area image.Rectangle) int {
 	n := 0
 	for y := area.Min.Y; y < area.Max.Y; y++ {
 		for x := area.Min.X; x < area.Max.X; x++ {
 			c := img.RGBAAt(x, y)
-			if c.G > 100 && c.B > 180 && c.R < 90 {
+			if int(c.R) >= int(colAccent.R)*3/4 && int(c.G) >= int(colAccent.G)*3/4 && int(c.B) <= int(colAccent.B)*2 {
 				n++
 			}
 		}
@@ -288,9 +288,9 @@ func TestFanCurveHeadless(t *testing.T) {
 				if err := win.Screenshot(img); err != nil {
 					t.Fatal(err)
 				}
-				cyan := fanCurveCyanPixels(img, img.Bounds())
-				if unavailable && cyan != 0 {
-					t.Fatalf("unavailable tables rendered a fake curve: %d cyan pixels", cyan)
+				accent := fanCurveAccentPixels(img, img.Bounds())
+				if unavailable && accent != 0 {
+					t.Fatalf("unavailable tables rendered a fake curve: %d accent pixels", accent)
 				}
 				if !unavailable {
 					cols := curveColumns(gtx, width)
@@ -299,8 +299,8 @@ func TestFanCurveHeadless(t *testing.T) {
 						x0 := usable*j/cols + j*gtx.Dp(sp10)
 						x1 := usable*(j+1)/cols + j*gtx.Dp(sp10)
 						area := image.Rect(x0, 30, x1, 220)
-						if n := fanCurveCyanPixels(img, area); n < 100 {
-							t.Fatalf("column %d has no readable plot: cyan pixels=%d", j, n)
+						if n := fanCurveAccentPixels(img, area); n < 100 {
+							t.Fatalf("column %d has no readable plot: accent pixels=%d", j, n)
 						}
 					}
 				}

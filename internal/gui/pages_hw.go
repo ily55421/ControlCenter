@@ -119,9 +119,9 @@ func (g *GUI) pageCPU(gtx C) D {
 					return panel(gtx, "实时状态", func(gtx C) D {
 						return col(gtx,
 							func(gtx C) D { return kvRow(gtx, "当前频率", mhzOrDash(inf.CPUMHz)) },
-							func(gtx C) D { return kvRow(gtx, "电压", fmt.Sprintf("%.3f V", inf.CPUVolt)) },
-							func(gtx C) D { return kvRow(gtx, "温度", fmt.Sprintf("%d ℃", inf.CPUTemp)) },
-							func(gtx C) D { return kvRow(gtx, "利用率", fmt.Sprintf("%d%%", inf.CPUUtil)) },
+							func(gtx C) D { return kvRow(gtx, "电压", voltOrDash(inf.CPUVolt)) },
+							func(gtx C) D { return kvRow(gtx, "温度", tempOrDash(inf.CPUTemp)) },
+							func(gtx C) D { return kvRow(gtx, "利用率", utilOrDash(inf.CPUUtil)) },
 							func(gtx C) D { return kvRow(gtx, "内存频率", mhzOrDash(inf.MemMHz)) },
 							func(gtx C) D {
 								return kvRow(gtx, "Turbo 范围", rangeOrDash(inf.TurboMinMHz, inf.TurboMaxMHz, "MHz"))
@@ -271,7 +271,7 @@ func (g *GUI) pageGPU(gtx C) D {
 					return panel(gtx, "GPU 资讯", func(gtx C) D {
 						return col(gtx,
 							func(gtx C) D { return kvRow(gtx, "GPU 数量", strconv.Itoa(gi.Count)) },
-							func(gtx C) D { return kvRow(gtx, "基础频率", fmt.Sprintf("%d MHz", gi.BaseClock)) },
+							func(gtx C) D { return kvRow(gtx, "基础频率", mhzOrDash(gi.BaseClock)) },
 							func(gtx C) D { return kvRow(gtx, "NVAPI", readyTxt) },
 							func(gtx C) D { return kvRow(gtx, "驱动", orDash(gi.Driver)) },
 							func(gtx C) D {
@@ -547,6 +547,16 @@ func (g *GUI) pagePref(gtx C) D {
 		g.run("语言已切换", pgPref, actDur, func() error { return g.be.SetLanguage(v) })
 	}
 
+	gpuModeNames := []string{"", "仅集成显卡", "仅独立显卡", "MS Hybrid", "动态切换"}
+	gpuMode := "—"
+	if s.GPUSwitch.Current > 0 && s.GPUSwitch.Current < len(gpuModeNames) {
+		gpuMode = gpuModeNames[s.GPUSwitch.Current]
+	}
+	language := "—"
+	if s.Language >= 0 && s.Language < len(langNames) {
+		language = langNames[s.Language]
+	}
+
 	return col(gtx,
 		func(gtx C) D {
 			return pageHead(gtx, "偏好", "键盘 Fn 行为 / 显示 / GPU 模式 / 界面语言", func(gtx C) D {
@@ -621,12 +631,42 @@ func (g *GUI) pagePref(gtx C) D {
 									},
 									vSpacer(6),
 									func(gtx C) D {
-										return txt(gtx, "应用后立即生效", textStyle{Size: fsBody2, Col: colText3})
+										return txt(gtx, "应用后保存语言设置", textStyle{Size: fsBody2, Col: colText3})
 									})
 							})
 						})
 				})
-		})
+		},
+		func(gtx C) D {
+			rows := []layout.Widget{
+				func(gtx C) D { return kvRow(gtx, "FnLock", sel2(s.Keyboard.FnLock, "启用", "停用")) },
+				func(gtx C) D { return kvRow(gtx, "Win 键", sel2(s.Keyboard.WinKey, "启用", "停用")) },
+				func(gtx C) D { return kvRow(gtx, "蓝光过滤", fmt.Sprintf("%d/10", s.BlueLight)) },
+				func(gtx C) D { return kvRow(gtx, "PgUp/PgDn", sel2(s.PgUpDn, "启用", "停用")) },
+				func(gtx C) D { return kvRow(gtx, "GPU 模式", gpuMode) },
+				func(gtx C) D { return kvRow(gtx, "界面语言", language) },
+			}
+			return card(gtx, cardOpt{title: "当前生效配置", sub: "已保存状态；上方修改需点击应用后才会更新"}, func(gtx C) D {
+				if gtx.Constraints.Max.X < gtx.Dp(720) {
+					return col(gtx, rows...)
+				}
+				var kids []layout.FlexChild
+				for i := 0; i < len(rows); i += 2 {
+					if i > 0 {
+						kids = append(kids, layout.Rigid(hSpacer(sp20)))
+					}
+					first, second := rows[i], rows[i+1]
+					kids = append(kids, layout.Flexed(1, func(gtx C) D {
+						return col(gtx, first, vSpacer(6), second)
+					}))
+				}
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, kids...)
+			})
+		},
+		func(gtx C) D {
+			return pageFooter(gtx, "设置修改仅保存在本机", fmt.Sprintf("Control Center Go · %s", uiBuild))
+		},
+	)
 }
 
 // mhzOrDash 频率读数:0 表示该通道没取到(无 XTU/BIOS 支持时恒零),
@@ -636,6 +676,27 @@ func mhzOrDash(v int) string {
 		return "—"
 	}
 	return fmt.Sprintf("%d MHz", v)
+}
+
+func voltOrDash(v float64) string {
+	if v <= 0 {
+		return "—"
+	}
+	return fmt.Sprintf("%.3f V", v)
+}
+
+func tempOrDash(v int) string {
+	if v <= 0 {
+		return "—"
+	}
+	return fmt.Sprintf("%d ℃", v)
+}
+
+func utilOrDash(v int) string {
+	if v < 0 {
+		return "—"
+	}
+	return fmt.Sprintf("%d%%", v)
 }
 
 // rangeOrDash 带单位的区间读数:两端都缺失时整体显示占位符。

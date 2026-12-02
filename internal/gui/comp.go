@@ -323,9 +323,15 @@ func pageHead(gtx C, title, sub string, right layout.Widget) D {
 	return layout.Inset{Bottom: unit.Dp(sp16)}.Layout(gtx, func(gtx C) D {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx C) D {
+				w, h := Snap(gtx, 4), gtx.Dp(unit.Dp(36))
+				fillRR(gtx, image.Rect(0, 0, w, h), w/2, colAccent)
+				return D{Size: image.Pt(w, h)}
+			}),
+			layout.Rigid(hSpacer(sp12)),
+			layout.Rigid(func(gtx C) D {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx C) D {
-						return txt(gtx, title, textStyle{Size: fsTitle, Col: colText, W: font.Medium})
+						return txt(gtx, title, textStyle{Size: fsPageTitle, Col: colText, W: font.Bold})
 					}),
 					layout.Rigid(func(gtx C) D {
 						if sub == "" {

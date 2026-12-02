@@ -15,40 +15,45 @@ import "image/color"
 // ---------- 背景 ----------
 
 var (
-	colBg      = color.NRGBA{R: 0x07, G: 0x0A, B: 0x0F, A: 0xFF} // 窗口底
-	colSurface = color.NRGBA{R: 0x0F, G: 0x14, B: 0x1C, A: 0xFF} // 卡片底
-	colSunken  = color.NRGBA{R: 0x0B, G: 0x0F, B: 0x16, A: 0xFF} // 内嵌区(输入框/图表/键帽底)
-	colBar     = color.NRGBA{R: 0x09, G: 0x0D, B: 0x13, A: 0xFF} // 侧栏/标题栏(比窗口底再深一档)
-	colHover   = color.NRGBA{R: 0x16, G: 0x1D, B: 0x27, A: 0xFF} // 悬停底
-	colActive  = color.NRGBA{R: 0x1B, G: 0x24, B: 0x30, A: 0xFF} // 选中底
+	colBg      = color.NRGBA{R: 0x08, G: 0x09, B: 0x11, A: 0xFF} // 深墨紫窗口底
+	colSurface = color.NRGBA{R: 0x12, G: 0x13, B: 0x1D, A: 0xFF} // 卡片底
+	colSunken  = color.NRGBA{R: 0x0D, G: 0x0E, B: 0x18, A: 0xFF} // 内嵌区(输入框/图表/键帽底)
+	colBar     = color.NRGBA{R: 0x0A, G: 0x0B, B: 0x14, A: 0xFF} // 侧栏/标题栏
+	colHover   = color.NRGBA{R: 0x1B, G: 0x1B, B: 0x29, A: 0xFF} // 悬停底
+	colActive  = color.NRGBA{R: 0x25, G: 0x22, B: 0x35, A: 0xFF} // 选中底
+
+	colKeyTop    = color.NRGBA{R: 0x1C, G: 0x20, B: 0x2D, A: 0xFF}
+	colKeyBottom = color.NRGBA{R: 0x12, G: 0x15, B: 0x21, A: 0xFF}
+	colKeyBorder = color.NRGBA{R: 0x3B, G: 0x40, B: 0x55, A: 0xFF}
+	colKeyLabel  = color.NRGBA{R: 0xF1, G: 0xF2, B: 0xFA, A: 0xFF}
 )
 
 // ---------- 描边(一律半透明,不用纯灰实线) ----------
 
 var (
-	colLine     = color.NRGBA{R: 0x94, G: 0xA3, B: 0xB8, A: 0x22} // 13% 常规描边
-	colLineSoft = color.NRGBA{R: 0x94, G: 0xA3, B: 0xB8, A: 0x13} // 7.5% 弱分隔
-	colLineHi   = color.NRGBA{R: 0x94, G: 0xA3, B: 0xB8, A: 0x3D} // 24% 强调描边/悬停
-	colTopHi    = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x0D} // 顶边 1px 内高光
+	colLine     = color.NRGBA{R: 0xA8, G: 0xA5, B: 0xC7, A: 0x28} // 16% 紫灰描边
+	colLineSoft = color.NRGBA{R: 0xA8, G: 0xA5, B: 0xC7, A: 0x17} // 9% 弱分隔
+	colLineHi   = color.NRGBA{R: 0xC2, G: 0xBA, B: 0xE8, A: 0x58} // 悬停/强调描边
+	colTopHi    = color.NRGBA{R: 0xC8, G: 0xFF, B: 0x31, A: 0x16} // 荧光黄绿顶边高光
 )
 
 // ---------- 文本四级 ----------
 
 var (
-	colText  = color.NRGBA{R: 0xE9, G: 0xEE, B: 0xF6, A: 0xFF} // 主文本/标题
-	colText2 = color.NRGBA{R: 0xA7, G: 0xB4, B: 0xC7, A: 0xFF} // 次级文本
-	colText3 = color.NRGBA{R: 0x6B, G: 0x7C, B: 0x92, A: 0xFF} // 说明/标签
-	colText4 = color.NRGBA{R: 0x4D, G: 0x5D, B: 0x72, A: 0xFF} // 最弱(页脚/mono 小标签)
+	colText  = color.NRGBA{R: 0xF2, G: 0xF2, B: 0xFB, A: 0xFF} // 主文本/标题
+	colText2 = color.NRGBA{R: 0xC5, G: 0xC4, B: 0xD6, A: 0xFF} // 次级文本
+	colText3 = color.NRGBA{R: 0x9D, G: 0x9E, B: 0xB2, A: 0xFF} // 说明/标签
+	colText4 = color.NRGBA{R: 0x82, G: 0x84, B: 0x9A, A: 0xFF} // 页脚/辅助信息
 )
 
 // ---------- 语义色 ----------
 
 var (
-	colAccent = color.NRGBA{R: 0x22, G: 0xD3, B: 0xEE, A: 0xFF} // 青(主操作)
-	colOk     = color.NRGBA{R: 0x34, G: 0xD3, B: 0x99, A: 0xFF} // 绿
-	colWarn   = color.NRGBA{R: 0xFB, G: 0xBF, B: 0x24, A: 0xFF} // 黄
-	colDanger = color.NRGBA{R: 0xFB, G: 0x71, B: 0x85, A: 0xFF} // 红
-	colViolet = color.NRGBA{R: 0xA7, G: 0x8B, B: 0xFA, A: 0xFF} // 紫
+	colAccent = color.NRGBA{R: 0xC8, G: 0xFF, B: 0x31, A: 0xFF} // 荧光黄绿(主操作)
+	colOk     = color.NRGBA{R: 0x54, G: 0xE8, B: 0xA6, A: 0xFF} // 清亮薄荷绿
+	colWarn   = color.NRGBA{R: 0xFF, G: 0xC8, B: 0x57, A: 0xFF} // 琥珀黄
+	colDanger = color.NRGBA{R: 0xFF, G: 0x5C, B: 0x7A, A: 0xFF} // 热珊瑚红
+	colViolet = color.NRGBA{R: 0xB7, G: 0x9C, B: 0xFF, A: 0xFF} // 紫电(次强调)
 )
 
 // ---------- 度量(单位 Dp) ----------
@@ -133,15 +138,17 @@ const (
 // ---------- 字阶(Sp) ----------
 
 const (
-	fsStat  = 36   // 数字三联的大数字(MHz / 利用率 / 温度)
-	fsHero  = 56   // 单页主数字(电池百分比)
-	fsTitle = 22   // 页面/卡片标题
-	fsBig   = 15   // 卡片标题正文
-	fsBody  = 14   // 常规正文
-	fsBody2 = 13   // 次级正文/键值
-	fsSmall = 12.5 // 说明文字
-	fsMicro = 11.5 // mono 小标签
-	fsTiny  = 11   // 页脚/极小标注
+	fsStat      = 36   // 数字三联的大数字(MHz / 利用率 / 温度)
+	fsHero      = 56   // 单页主数字(电池百分比)
+	fsTitle     = 22   // 页面/卡片标题
+	fsPageTitle = 30   // 页面主标题
+	fsCardTitle = 17   // 卡片标题
+	fsBig       = 15   // 卡片标题正文
+	fsBody      = 14   // 常规正文
+	fsBody2     = 13   // 次级正文/键值
+	fsSmall     = 12.5 // 说明文字
+	fsMicro     = 11.5 // mono 小标签
+	fsTiny      = 11   // 页脚/极小标注
 )
 
 // alpha 返回带透明度的颜色副本。

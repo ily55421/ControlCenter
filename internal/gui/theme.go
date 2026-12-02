@@ -59,9 +59,9 @@ var pal = struct {
 	Yellow: colWarn,
 	Red:    colDanger,
 	Blue:   colViolet,
-	KeyBG:  color.NRGBA{R: 0x18, G: 0x1F, B: 0x29, A: 0xFF}, // 键帽渐变顶
-	KeyBG2: colSunken,                                       // 键帽渐变底
-	Track:  colSunken,                                       // 输入底
+	KeyBG:  colKeyTop,    // 键帽渐变顶
+	KeyBG2: colKeyBottom, // 键帽渐变底
+	Track:  colSunken,    // 输入底
 
 	// 卡片色阶:比页面底亮一档,靠半透明描边与顶边高光区分层次
 	Card:        colSurface,
@@ -296,6 +296,11 @@ func cardHead(gtx C, o cardOpt) D {
 		layout.Expanded(func(gtx C) D {
 			pad := Snap(gtx, cardPadX)
 			hLine(gtx, image.Rect(pad, h-Snap(gtx, 1), w-pad, h), colLineSoft)
+			accentW := min(w-2*pad, Snap(gtx, 30))
+			if accentW > 0 {
+				fillRR(gtx, image.Rect(pad, h-Snap(gtx, 3), pad+accentW, h-Snap(gtx, 1)),
+					Snap(gtx, 1), alpha(colAccent, 0xD0))
+			}
 			return D{Size: image.Pt(w, h)}
 		}),
 		layout.Expanded(func(gtx C) D {
@@ -329,7 +334,7 @@ func cardHeadTitle(o cardOpt) layout.FlexChild {
 		}
 		texts := []layout.FlexChild{
 			layout.Rigid(func(gtx C) D {
-				return txt(gtx, o.title, textStyle{Size: fsBig, Col: colText, W: font.Medium})
+				return txt(gtx, o.title, textStyle{Size: fsCardTitle, Col: colText, W: font.Bold})
 			}),
 		}
 		if o.sub != "" {

@@ -37,6 +37,7 @@ import (
 var g *GUI
 
 var windowTitle = "Control Center"
+var uiBuild = "dev"
 
 // f32Translate 平移变换。
 func f32Translate(x, y float32) f32.Affine2D {
@@ -599,8 +600,24 @@ func (g *GUI) layoutSidebar(gtx C) D {
 					fillArea(gtx, image.Rect(0, 0, w, hh), colHover)
 				}
 				hLine(gtx, image.Rect(0, hh-Snap(gtx, 1), w, hh), colLineSoft)
-				td, call := txtDims(gtx, "≡", textStyle{Size: fsTitle, Col: colText2})
-				replayText(gtx, call, (w-td.Size.X)/2, (hh-td.Size.Y)/2)
+				if g.sideMin {
+					td, call := txtDims(gtx, "≡", textStyle{Size: fsTitle, Col: colAccent, W: font.Bold})
+					replayText(gtx, call, (w-td.Size.X)/2, (hh-td.Size.Y)/2)
+				} else {
+					logoSz := Snap(gtx, 28)
+					logoX := Snap(gtx, sp16)
+					logoY := (hh - logoSz) / 2
+					logoRect := image.Rect(logoX, logoY, logoX+logoSz, logoY+logoSz)
+					fillRR(gtx, logoRect, Snap(gtx, rSmall), colAccent)
+					logoD, logoCall := txtDims(gtx, "CC", textStyle{Size: fsSmall, Col: colBg, W: font.Bold})
+					replayText(gtx, logoCall, logoRect.Min.X+(logoSz-logoD.Size.X)/2, logoY+(logoSz-logoD.Size.Y)/2)
+					brandD, brandCall := txtDims(gtx, "CONTROL", textStyle{Size: fsSmall, Col: colText, W: font.Bold})
+					replayText(gtx, brandCall, logoRect.Max.X+Snap(gtx, sp10), (hh-brandD.Size.Y)/2-Snap(gtx, 5))
+					subD, subCall := txtDims(gtx, "HARDWARE / 01", textStyle{Size: fsTiny, Col: colText3})
+					replayText(gtx, subCall, logoRect.Max.X+Snap(gtx, sp10), (hh-subD.Size.Y)/2+Snap(gtx, 8))
+					menuD, menuCall := txtDims(gtx, "≡", textStyle{Size: fsTitle, Col: colText3})
+					replayText(gtx, menuCall, w-Snap(gtx, sp20)-menuD.Size.X, (hh-menuD.Size.Y)/2)
+				}
 				return D{Size: image.Pt(w, hh)}
 			})
 		}),
@@ -628,9 +645,10 @@ func (g *GUI) layoutSidebar(gtx C) D {
 						iconCol, lblCol := colText3, colText2
 						switch {
 						case active:
-							// 选中:青色 12% 底 + 左侧 3dp 强调条
-							fillRR(gtx, rowR, rad, alpha(colAccent, 0x1C))
-							fillRR(gtx, image.Rect(inset, hh/2-Snap(gtx, 8), inset+Snap(gtx, 3), hh/2+Snap(gtx, 8)),
+							// 选中:荧光底 + 高亮描边 + 加长左侧导轨
+							fillRR(gtx, rowR, rad, alpha(colAccent, 0x26))
+							strokeRR(gtx, rowR, rad, Snap(gtx, 1), alpha(colAccent, 0x4A))
+							fillRR(gtx, image.Rect(inset, hh/2-Snap(gtx, 11), inset+Snap(gtx, 4), hh/2+Snap(gtx, 11)),
 								Snap(gtx, 2), colAccent)
 							iconCol, lblCol = colAccent, colText
 						case clk.Hovered():
@@ -643,7 +661,11 @@ func (g *GUI) layoutSidebar(gtx C) D {
 						var lblD D
 						var lblCall op.CallOp
 						if !g.sideMin {
-							lblD, lblCall = txtDims(gtx, pageTitles[i], textStyle{Size: fsBig, Col: lblCol, Lines: 1})
+							weight := font.Medium
+							if active {
+								weight = font.Bold
+							}
+							lblD, lblCall = txtDims(gtx, pageTitles[i], textStyle{Size: fsBig, Col: lblCol, W: weight, Lines: 1})
 						}
 						x := Snap(gtx, sp20)
 						if g.sideMin {

@@ -3,11 +3,11 @@ package gui
 import (
 	"image"
 	"testing"
-	"unicode/utf8"
 
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
+	"golang.org/x/image/font"
 )
 
 // 本文件守住键盘图的几何不变量(方案 4.2/4.3 的 P0 项):
@@ -79,19 +79,49 @@ func TestKeyboardKeepsMinWidthAndScrolls(t *testing.T) {
 func TestKeyboardLabelsFitAtMinWidth(t *testing.T) {
 	gtx := mkGtx(kbMinW, 400, 1)
 	gm := kbGeomFor(gtx, kbMinW)
+	face := keyboardLabelFace(gm)
+	defer face.Close()
+	drawer := font.Drawer{Face: face}
+	minClearance := kbMinW
 	for ri, row := range kbRows {
 		for ci, k := range row {
-			if k.label == "" {
+			label := k.label
+			if label == "↵" {
+				label = "Enter"
+			}
+			if label == "" || label == "←" || label == "↓" || label == "→" {
 				continue
 			}
 			r := kbKeyRect(gm, ri, ci)
-			// 键帽文字用 basicfont 7x13,等宽 7px
-			need := utf8.RuneCountInString(k.label) * 7
-			if r.Dx() < need {
-				t.Errorf("%q(行 %d 列 %d)键宽 %d < 标签宽 %d:最小宽度 %ddp 仍会裁字",
-					k.label, ri, ci, r.Dx(), need, kbMinW)
+			need := drawer.MeasureString(label).Round()
+			clearance := r.Dx() - 4 - need
+			if clearance < minClearance {
+				minClearance = clearance
+			}
+			if clearance < 0 {
+				t.Errorf("%q(行 %d 列 %d)键宽 %d < 标签宽 %d + 4px 内边距:最小宽度 %ddp 仍会裁字",
+					label, ri, ci, r.Dx(), need, kbMinW)
 			}
 		}
+	}
+	t.Logf("最小键帽标签净空=%dpx", minClearance)
+}
+
+func TestKeyboardLabelMetricsScaleWithDPI(t *testing.T) {
+	base := keyboardLabelFace(kbGeom{keyH: kbKeyH})
+	defer base.Close()
+	baseHeight := base.Metrics().Height.Round()
+	t.Logf("100%% DPI 标签行高=%dpx", baseHeight)
+	for _, dpi := range []float32{1.25, 1.5, 2} {
+		gtx := mkGtx(int(1200*dpi), 400, dpi)
+		face := keyboardLabelFace(kbGeomFor(gtx, int(1200*dpi)))
+		got := face.Metrics().Height.Round()
+		face.Close()
+		want := int(float32(baseHeight)*dpi + 0.5)
+		if got < want-2 || got > want+2 {
+			t.Errorf("DPI %.2f:标签行高 %d,期望约 %d", dpi, got, want)
+		}
+		t.Logf("DPI %.2f 标签行高=%dpx", dpi, got)
 	}
 }
 

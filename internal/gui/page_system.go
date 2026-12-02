@@ -122,8 +122,8 @@ func (g *GUI) pageSystem(gtx C) D {
 		func(gtx C) D {
 			right := ""
 			if live != nil {
-				right = fmt.Sprintf("%d MHz · %d%% · %d℃ · 风扇偏移 %d%%",
-					live.FreqMHz, live.Util, live.Temp, s.fanCfg.Offset)
+				right = fmt.Sprintf("%s · %s · %s · 风扇偏移 %d%%",
+					mhzOrDash(live.FreqMHz), utilOrDash(live.Util), tempOrDash(live.Temp), s.fanCfg.Offset)
 			}
 			return pageFooter(gtx, fmt.Sprintf("%s %s · %s", orDash(s.st.Manufacturer),
 				s.st.Product, modeNames[s.st.Mode]), right)
@@ -172,7 +172,7 @@ func (g *GUI) systemLeft(gtx C, s *sysSnap, live *LiveSnap) D {
 	mhzText, utilText, tempText := "—", "—", "—"
 	if live != nil {
 		mhzText = numOrDash(mhz)
-		utilText = fmt.Sprintf("%d%%", live.Util)
+		utilText = utilOrDash(live.Util)
 		tempText = numOrDash(temp)
 	}
 	return col(gtx,
@@ -515,14 +515,9 @@ func gridPair(gtx C, l, r layout.Widget) D {
 func (g *GUI) systemRight(gtx C, s *sysSnap, live *LiveSnap) D {
 	kbDuty, kbRpm, kbTemp := 0, 0, 0
 	gDuty, gRpm, gTemp := 0, 0, 0
-	cpuMHz := 0
 	if live != nil {
 		kbDuty, kbRpm, kbTemp = live.Live.CPU.Duty, live.Live.CPU.RPM, live.Live.CPU.Temp
 		gDuty, gRpm, gTemp = live.Live.GPU1.Duty, live.Live.GPU1.RPM, live.Live.GPU1.Temp
-		cpuMHz = live.FreqMHz
-		if cpuMHz < 0 {
-			cpuMHz = 0
-		}
 	}
 	gpuDead := gDuty == 0 && gRpm == 0 && gTemp == 0 // dGPU 断电(安静/安静增强)时 EC 全零
 
@@ -658,13 +653,17 @@ func (g *GUI) systemRight(gtx C, s *sysSnap, live *LiveSnap) D {
 				g.histMu.Unlock()
 				return col(gtx,
 					func(gtx C) D {
-						return drawMultiChart(gtx, 92, []chartSeries{
+						return drawMultiChart(gtx, 112, []chartSeries{
 							{data: tempH, max: 100, col: pal.Yellow, label: "温度℃"},
 							{data: utilH, max: 100, col: pal.Cyan, label: "利用率%"},
 						})
 					},
 					func(gtx C) D {
-						return txt(gtx, fmt.Sprintf("当前频率 %d MHz · 每秒采样,最近 1 分钟", cpuMHz), textStyle{Size: fsSmall, Col: colText3})
+						freq := "—"
+						if live != nil {
+							freq = mhzOrDash(live.FreqMHz)
+						}
+						return txt(gtx, fmt.Sprintf("当前频率 %s · 每秒采样,最近 1 分钟", freq), textStyle{Size: fsSmall, Col: colText3})
 					})
 			})
 		},
@@ -742,7 +741,7 @@ func pctOrDash(v float32) string {
 }
 
 func numOrDash(v int) string {
-	if v == 0 {
+	if v <= 0 {
 		return "—"
 	}
 	return fmt.Sprintf("%d", v)

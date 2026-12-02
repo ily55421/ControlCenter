@@ -9,7 +9,6 @@ import (
 	draw "image/draw"
 	"math"
 	"sync"
-	"unicode/utf8"
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
@@ -20,7 +19,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"golang.org/x/image/font"
-	"golang.org/x/image/font/basicfont"
+	xfont "golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
 )
 
@@ -116,13 +115,13 @@ func drawDial(gtx C, val, maxV float32, o dialOpt) D {
 	polyline(gtx, []f32.Point{
 		{X: cx - ac*px(gtx, 12), Y: cy - as*px(gtx, 12)},
 		{X: cx + ac*(float32(R)-px(gtx, 18)), Y: cy + as*(float32(R)-px(gtx, 18))},
-	}, px(gtx, 4), alpha(pal.Cyan, 0x70), false)
+	}, px(gtx, 4), alpha(col, 0x70), false)
 	polyline(gtx, []f32.Point{
 		{X: cx - ac*px(gtx, 12), Y: cy - as*px(gtx, 12)},
 		{X: cx + ac*(float32(R)-px(gtx, 18)), Y: cy + as*(float32(R)-px(gtx, 18))},
 	}, px(gtx, 2), pal.Txt, false)
 	// 中心毂
-	fillCircle(gtx, cx, cy, px(gtx, 7)+1.5, alpha(pal.Cyan, 0x90))
+	fillCircle(gtx, cx, cy, px(gtx, 7)+1.5, alpha(col, 0x90))
 	fillCircle(gtx, cx, cy, px(gtx, 7), color.NRGBA{R: 0x05, G: 0x07, B: 0x08, A: 0xFF})
 	// 弧下中心文本
 	if o.center != "" {
@@ -141,17 +140,10 @@ func dialSized(gtx C, wDp, hDp int, val, maxV float32, o dialOpt) D {
 
 // ---------- 功耗折线图 ----------
 
-// drawWattChart 60 点历史功耗曲线(网格 + 发光折线)。
+// drawWattChart 60 点历史功耗曲线(坐标 + 网格 + 发光折线)。
 func drawWattChart(gtx C, data []float64) D {
-	w := gtx.Constraints.Max.X
-	h := gtx.Dp(170)
-	for i := 1; i < 4; i++ {
-		y := h * i / 4
-		fillArea(gtx, image.Rect(0, y, w, y+1), color.NRGBA{R: 0x15, G: 0x1A, B: 0x1E, A: 0xFF})
-	}
-	if len(data) < 2 {
-		return D{Size: image.Pt(w, h)}
-	}
+	w, h := gtx.Constraints.Max.X, gtx.Dp(170)
+	plot := image.Rect(gtx.Dp(44), gtx.Dp(12), maxI(gtx.Dp(45), w-gtx.Dp(10)), maxI(gtx.Dp(13), h-gtx.Dp(24)))
 	maxV := 30.0
 	for _, v := range data {
 		if v > maxV {
@@ -159,15 +151,34 @@ func drawWattChart(gtx C, data []float64) D {
 		}
 	}
 	maxV *= 1.15
-	W, H := float32(w), float32(h)
+	axisStyle := textStyle{Size: fsTiny, Col: colText4}
+	for i := 0; i <= 4; i++ {
+		y := plot.Min.Y + plot.Dy()*i/4
+		fillArea(gtx, image.Rect(plot.Min.X, y, plot.Max.X, y+Snap(gtx, 1)), colLineSoft)
+		label := fmt.Sprintf("%.0f", maxV*(1-float64(i)/4))
+		d := measureText(gtx, label, axisStyle)
+		drawTextAt(gtx, maxI(0, plot.Min.X-gtx.Dp(8)-d.Size.X), y-d.Size.Y/2, label, axisStyle)
+	}
+	leftLabel := "60 秒前"
+	drawTextAt(gtx, plot.Min.X, plot.Max.Y+gtx.Dp(6), leftLabel, axisStyle)
+	rightLabel := "现在"
+	d := measureText(gtx, rightLabel, axisStyle)
+	drawTextAt(gtx, plot.Max.X-d.Size.X, plot.Max.Y+gtx.Dp(6), rightLabel, axisStyle)
+	if len(data) < 2 {
+		centerTextAt(gtx, float32(plot.Min.X+plot.Max.X)/2, float32(plot.Min.Y+plot.Max.Y)/2, "暂无采样数据", textStyle{Size: fsBody2, Col: colText3})
+		return D{Size: image.Pt(w, h)}
+	}
 	pts := make([]f32.Point, len(data))
 	for i, v := range data {
-		x := float32(i) / 59 * W
-		y := H - float32(v/maxV)*H
+		x := float32(plot.Max.X) - float32(len(data)-1-i)/59*float32(plot.Dx())
+		y := float32(plot.Max.Y) - clamp01(float32(v/maxV))*float32(plot.Dy())
 		pts[i] = f32.Pt(x, y)
 	}
+	plotStack := clip.Rect(plot).Push(gtx.Ops)
 	polyline(gtx, pts, px(gtx, 6), alpha(pal.Cyan, 0x30), false)
 	polyline(gtx, pts, px(gtx, 2), pal.Cyan, false)
+	fillCircle(gtx, pts[len(pts)-1].X, pts[len(pts)-1].Y, px(gtx, 2.5), pal.Cyan)
+	plotStack.Pop()
 	return D{Size: image.Pt(w, h)}
 }
 
@@ -307,7 +318,7 @@ func kbZoneKey(c *[3]color.NRGBA) string {
 // kbLayout 键盘可视化:渲染为离屏 image 再贴图(paint.ImageOp)。
 // 弃用矢量 op 流的原因:92 键的绘制在 panel 宏 + List 视口组合下出现
 // 系统性偏移/截断(多轮插桩无法根治),image 贴图 100% 确定性。
-// 键帽文字用 basicfont(拉丁,键帽标签全为拉丁/符号)。
+// 键帽文字使用内嵌字体并按 DPI 缩放,方向键直接绘制箭头。
 // 缓存键:渲染宽 + DPI 派生的键高/间距 + 选中键 + 三段分区色 —— 变化才重渲染,
 // 静止零开销。可用宽度不足 kbMinW 时按最小宽度渲染,并在卡片内局部横向滚动
 // (滚轮),底部给出可见滚动条;点击命中会加上滚动偏移,与显示位置一致。
@@ -460,10 +471,70 @@ var (
 	}
 )
 
-// renderKeyboardImage 离屏渲染 92 键(basicfont 拉丁标签)。
+var keyboardLabelFont = func() *xfont.Font {
+	f, err := xfont.Parse(ccSansRegular)
+	if err != nil {
+		panic(err)
+	}
+	return f
+}()
+
+func keyboardLabelFace(gm kbGeom) font.Face {
+	scale := float64(gm.keyH) / float64(kbKeyH)
+	face, err := xfont.NewFace(keyboardLabelFont, &xfont.FaceOptions{
+		Size: float64(fsMicro) * scale, DPI: 72, Hinting: font.HintingFull,
+	})
+	if err != nil {
+		panic(err)
+	}
+	return face
+}
+
+func keyboardLine(img *image.RGBA, x0, y0, x1, y1, width int, col color.NRGBA) {
+	dx, dy := x1-x0, y1-y0
+	if dx < 0 {
+		dx = -dx
+	}
+	if dy < 0 {
+		dy = -dy
+	}
+	steps := maxI(dx, dy)
+	u := image.NewUniform(col)
+	for i := 0; i <= steps; i++ {
+		x := x0 + (x1-x0)*i/steps
+		y := y0 + (y1-y0)*i/steps
+		draw.Draw(img, image.Rect(x-width/2, y-width/2, x+(width+1)/2, y+(width+1)/2), u, image.Point{}, draw.Src)
+	}
+}
+
+func drawKeyboardArrow(img *image.RGBA, r image.Rectangle, label string) {
+	cx, cy := r.Min.X+r.Dx()/2, r.Min.Y+r.Dy()/2
+	half := min(r.Dx(), r.Dy()) / 4
+	width := maxI(1, r.Dy()/18)
+	head := maxI(2, half/2)
+	switch label {
+	case "←":
+		keyboardLine(img, cx+half, cy, cx-half, cy, width, colKeyLabel)
+		keyboardLine(img, cx-half, cy, cx-half+head, cy-head, width, colKeyLabel)
+		keyboardLine(img, cx-half, cy, cx-half+head, cy+head, width, colKeyLabel)
+	case "↓":
+		keyboardLine(img, cx, cy-half, cx, cy+half, width, colKeyLabel)
+		keyboardLine(img, cx, cy+half, cx-head, cy+half-head, width, colKeyLabel)
+		keyboardLine(img, cx, cy+half, cx+head, cy+half-head, width, colKeyLabel)
+	case "→":
+		keyboardLine(img, cx-half, cy, cx+half, cy, width, colKeyLabel)
+		keyboardLine(img, cx+half, cy, cx+half-head, cy-head, width, colKeyLabel)
+		keyboardLine(img, cx+half, cy, cx+half-head, cy+head, width, colKeyLabel)
+	}
+}
+
+// renderKeyboardImage 离屏渲染 92 键,标签与几何共享同一套 DPI 比例。
 func renderKeyboardImage(gm kbGeom, selKey int, zoneColors *[3]color.NRGBA) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, gm.w, gm.h))
-	draw.Draw(img, img.Bounds(), &image.Uniform{color.NRGBA{R: 0x0B, G: 0x0D, B: 0x0F, A: 0xFF}}, image.Point{}, draw.Src)
+	draw.Draw(img, img.Bounds(), &image.Uniform{colSunken}, image.Point{}, draw.Src)
+	face := keyboardLabelFace(gm)
+	defer face.Close()
+	scale := float64(gm.keyH) / float64(kbKeyH)
 
 	for ri, r := range kbRows {
 		for ci, k := range r {
@@ -481,42 +552,47 @@ func renderKeyboardImage(gm kbGeom, selKey int, zoneColors *[3]color.NRGBA) *ima
 				}
 			}
 			// 键帽底(上亮下暗两段模拟渐变)
-			draw.Draw(img, rect, &image.Uniform{color.NRGBA{R: 0x19, G: 0x1D, B: 0x21, A: 0xFF}}, image.Point{}, draw.Src)
-			draw.Draw(img, image.Rect(rect.Min.X, rect.Min.Y, rect.Max.X, rect.Min.Y+rect.Dy()*2/5), &image.Uniform{color.NRGBA{R: 0x19, G: 0x1D, B: 0x21, A: 0xFF}}, image.Point{}, draw.Src)
+			draw.Draw(img, rect, &image.Uniform{pal.KeyBG2}, image.Point{}, draw.Src)
+			draw.Draw(img, image.Rect(rect.Min.X, rect.Min.Y, rect.Max.X, rect.Min.Y+rect.Dy()*2/5), &image.Uniform{pal.KeyBG}, image.Point{}, draw.Src)
 			// 分区光晕
 			if zone.R > 0 || zone.G > 0 || zone.B > 0 {
-				draw.Draw(img, image.Rect(rect.Min.X, rect.Max.Y-8, rect.Max.X, rect.Max.Y), &image.Uniform{color.NRGBA{R: zone.R, G: zone.G, B: zone.B, A: 0x30}}, image.Point{}, draw.Src)
-				draw.Draw(img, image.Rect(rect.Min.X, rect.Min.Y, rect.Max.X, rect.Min.Y+4), &image.Uniform{color.NRGBA{R: zone.R, G: zone.G, B: zone.B, A: 0x18}}, image.Point{}, draw.Src)
-			}
-			// 边框
-			borderCol := color.NRGBA{R: 0x23, G: 0x28, B: 0x2D, A: 0xFF}
-			if zone.R > 0 || zone.G > 0 || zone.B > 0 {
-				borderCol = color.NRGBA{R: zone.R, G: zone.G, B: zone.B, A: 0x77}
+				glowH := maxI(1, int(math.Round(8*scale)))
+				topH := maxI(1, int(math.Round(4*scale)))
+				draw.Draw(img, image.Rect(rect.Min.X, rect.Max.Y-glowH, rect.Max.X, rect.Max.Y), &image.Uniform{alpha(zone, 0x30)}, image.Point{}, draw.Over)
+				draw.Draw(img, image.Rect(rect.Min.X, rect.Min.Y, rect.Max.X, rect.Min.Y+topH), &image.Uniform{alpha(zone, 0x18)}, image.Point{}, draw.Over)
 			}
 			if ri*100+ci == selKey {
-				borderCol = color.NRGBA{R: 0x25, G: 0xC8, B: 0xFF, A: 0xFF}
+				draw.Draw(img, rect, &image.Uniform{alpha(colAccent, 0x20)}, image.Point{}, draw.Over)
 			}
-			draw.Draw(img, image.Rect(rect.Min.X, rect.Min.Y, rect.Max.X, rect.Min.Y+1), &image.Uniform{borderCol}, image.Point{}, draw.Src)
-			draw.Draw(img, image.Rect(rect.Min.X, rect.Max.Y-1, rect.Max.X, rect.Max.Y), &image.Uniform{borderCol}, image.Point{}, draw.Src)
-			draw.Draw(img, image.Rect(rect.Min.X, rect.Min.Y, rect.Min.X+1, rect.Max.Y), &image.Uniform{borderCol}, image.Point{}, draw.Src)
-			draw.Draw(img, image.Rect(rect.Max.X-1, rect.Min.Y, rect.Max.X, rect.Max.Y), &image.Uniform{borderCol}, image.Point{}, draw.Src)
+			// 边框
+			borderCol := colKeyBorder
+			if zone.R > 0 || zone.G > 0 || zone.B > 0 {
+				borderCol = mixNRGBA(colKeyBorder, zone, 0.55)
+			}
+			if ri*100+ci == selKey {
+				borderCol = colAccent
+			}
+			bw := maxI(1, int(math.Round(scale)))
+			draw.Draw(img, image.Rect(rect.Min.X, rect.Min.Y, rect.Max.X, rect.Min.Y+bw), &image.Uniform{borderCol}, image.Point{}, draw.Src)
+			draw.Draw(img, image.Rect(rect.Min.X, rect.Max.Y-bw, rect.Max.X, rect.Max.Y), &image.Uniform{borderCol}, image.Point{}, draw.Src)
+			draw.Draw(img, image.Rect(rect.Min.X, rect.Min.Y, rect.Min.X+bw, rect.Max.Y), &image.Uniform{borderCol}, image.Point{}, draw.Src)
+			draw.Draw(img, image.Rect(rect.Max.X-bw, rect.Min.Y, rect.Max.X, rect.Max.Y), &image.Uniform{borderCol}, image.Point{}, draw.Src)
 			label := k.label
-			switch label {
-			case "↵":
+			if label == "↵" {
 				label = "Enter"
-			case "←":
-				label = "<"
-			case "↓":
-				label = "v"
-			case "→":
-				label = ">"
+			}
+			if label == "←" || label == "↓" || label == "→" {
+				drawKeyboardArrow(img, rect, label)
+				continue
 			}
 			if label != "" {
-				w := utf8.RuneCountInString(label) * 7
+				fd := font.Drawer{Dst: img, Src: image.NewUniform(colKeyLabel), Face: face}
+				w := fd.MeasureString(label).Round()
+				metrics := face.Metrics()
+				textH := (metrics.Ascent + metrics.Descent).Round()
 				tx := rect.Min.X + (rect.Dx()-w)/2
-				ty := rect.Min.Y + (rect.Dy()-13)/2
-				fd := font.Drawer{Dst: img, Src: image.White, Face: basicfont.Face7x13}
-				fd.Dot = fixed.P(tx, ty+11)
+				ty := rect.Min.Y + (rect.Dy()-textH)/2 + metrics.Ascent.Round()
+				fd.Dot = fixed.P(tx, ty)
 				fd.DrawString(label)
 			}
 		}
@@ -651,42 +727,65 @@ type chartSeries struct {
 	label string
 }
 
-// drawMultiChart 双序列实时曲线:横向网格 + 图例当前值,60 点滚动窗口。
-// 超越原版的关键可视化:原版只有瞬时数字,无历史趋势。
+// drawMultiChart 双序列实时曲线:坐标 + 图例当前值,60 点滚动窗口。
 func drawMultiChart(gtx C, hDp int, series []chartSeries) D {
-	w := gtx.Constraints.Max.X
-	h := gtx.Dp(unit.Dp(hDp))
-	// 网格:25/50/75%
-	for i := 1; i < 4; i++ {
-		y := h * i / 4
-		fillArea(gtx, image.Rect(0, y, w, y+1), color.NRGBA{R: 0x15, G: 0x1A, B: 0x1E, A: 0xFF})
+	w, h := gtx.Constraints.Max.X, gtx.Dp(unit.Dp(hDp))
+	plot := image.Rect(gtx.Dp(36), gtx.Dp(28), maxI(gtx.Dp(37), w-gtx.Dp(10)), maxI(gtx.Dp(29), h-gtx.Dp(22)))
+	maxV := 1.0
+	for _, s := range series {
+		if s.max > maxV {
+			maxV = s.max
+		}
 	}
+	axisStyle := textStyle{Size: fsTiny, Col: colText4}
+	for i := 0; i <= 2; i++ {
+		y := plot.Min.Y + plot.Dy()*i/2
+		fillArea(gtx, image.Rect(plot.Min.X, y, plot.Max.X, y+Snap(gtx, 1)), colLineSoft)
+		label := fmt.Sprintf("%.0f", maxV*(1-float64(i)/2))
+		d := measureText(gtx, label, axisStyle)
+		drawTextAt(gtx, maxI(0, plot.Min.X-gtx.Dp(6)-d.Size.X), y-d.Size.Y/2, label, axisStyle)
+	}
+	drawTextAt(gtx, plot.Min.X, plot.Max.Y+gtx.Dp(5), "60 秒前", axisStyle)
+	rightLabel := "现在"
+	d := measureText(gtx, rightLabel, axisStyle)
+	drawTextAt(gtx, plot.Max.X-d.Size.X, plot.Max.Y+gtx.Dp(5), rightLabel, axisStyle)
+
+	x := 0
+	hasData := false
+	for _, s := range series {
+		cur := s.label + " —"
+		if len(s.data) > 0 {
+			cur = fmt.Sprintf("%s %.0f", s.label, s.data[len(s.data)-1])
+		}
+		if len(s.data) >= 2 {
+			hasData = true
+		}
+		st := textStyle{Size: fsSmall, Col: s.col}
+		td := measureText(gtx, cur, st)
+		fillArea(gtx, image.Rect(x, gtx.Dp(8), x+gtx.Dp(8), gtx.Dp(11)), s.col)
+		drawTextAt(gtx, x+gtx.Dp(12), gtx.Dp(4), cur, st)
+		x += td.Size.X + gtx.Dp(26)
+	}
+	if !hasData {
+		centerTextAt(gtx, float32(plot.Min.X+plot.Max.X)/2, float32(plot.Min.Y+plot.Max.Y)/2, "暂无采样数据", textStyle{Size: fsBody2, Col: colText3})
+		return D{Size: image.Pt(w, h)}
+	}
+	plotStack := clip.Rect(plot).Push(gtx.Ops)
 	for _, s := range series {
 		if len(s.data) < 2 {
 			continue
 		}
 		pts := make([]f32.Point, len(s.data))
 		for i, v := range s.data {
-			x := float32(i) / 59 * float32(w)
-			y := float32(h) - clamp01(float32(v/s.max))*float32(h)
-			pts[i] = f32.Pt(x, y)
+			xPt := float32(plot.Max.X) - float32(len(s.data)-1-i)/59*float32(plot.Dx())
+			yPt := float32(plot.Max.Y) - clamp01(float32(v/s.max))*float32(plot.Dy())
+			pts[i] = f32.Pt(xPt, yPt)
 		}
 		polyline(gtx, pts, px(gtx, 5), alpha(s.col, 0x28), false)
 		polyline(gtx, pts, px(gtx, 1.6), s.col, false)
+		fillCircle(gtx, pts[len(pts)-1].X, pts[len(pts)-1].Y, px(gtx, 2.2), s.col)
 	}
-	// 图例(左上角):色块 + 标签 + 当前值
-	x := gtx.Dp(6)
-	for _, s := range series {
-		cur := s.label + " —"
-		if len(s.data) > 0 {
-			cur = fmt.Sprintf("%s %.0f", s.label, s.data[len(s.data)-1])
-		}
-		st := textStyle{Size: fsSmall, Col: s.col}
-		td := measureText(gtx, cur, st)
-		fillArea(gtx, image.Rect(x, gtx.Dp(7), x+gtx.Dp(8), gtx.Dp(7)+gtx.Dp(3)), s.col)
-		drawTextAt(gtx, x+gtx.Dp(12), gtx.Dp(5), cur, st)
-		x += td.Size.X + gtx.Dp(26)
-	}
+	plotStack.Pop()
 	return D{Size: image.Pt(w, h)}
 }
 

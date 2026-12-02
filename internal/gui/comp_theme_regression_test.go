@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"testing"
 	"time"
 
@@ -382,6 +383,27 @@ func TestRegressionCardTitleAndPageActionPlacement(t *testing.T) {
 	}
 }
 
+func TestRegressionPageHeadHasAccentRail(t *testing.T) {
+	regressionTheme(t)
+	var dims D
+	img := regressionImage(t, image.Pt(360, 120), func(gtx C) D {
+		dims = pageHead(gtx, "系统监控", "实时设备状态", nil)
+		return dims
+	})
+	pixels := 0
+	for y := 0; y < min(120, dims.Size.Y); y++ {
+		for x := 0; x < 5; x++ {
+			c := img.RGBAAt(x, y)
+			if c.R == colAccent.R && c.G == colAccent.G && c.B == colAccent.B {
+				pixels++
+			}
+		}
+	}
+	if pixels < 30 {
+		t.Fatalf("页面标题强调条像素过少: %d", pixels)
+	}
+}
+
 func TestRegressionBackdropOnlyVerticalBands(t *testing.T) {
 	regressionTheme(t)
 	img := regressionImage(t, image.Pt(256, 240), func(gtx C) D {
@@ -397,5 +419,74 @@ func TestRegressionBackdropOnlyVerticalBands(t *testing.T) {
 				t.Fatalf("backdrop band=%d x=%d color=%v want=%v", band, x, got, want)
 			}
 		}
+	}
+}
+
+func relativeLuminance(c color.NRGBA) float64 {
+	channels := []float64{float64(c.R) / 255, float64(c.G) / 255, float64(c.B) / 255}
+	for i, v := range channels {
+		if v <= 0.04045 {
+			channels[i] = v / 12.92
+		} else {
+			channels[i] = math.Pow((v+0.055)/1.055, 2.4)
+		}
+	}
+	return 0.2126*channels[0] + 0.7152*channels[1] + 0.0722*channels[2]
+}
+
+func contrastRatio(a, b color.NRGBA) float64 {
+	la, lb := relativeLuminance(a), relativeLuminance(b)
+	if la < lb {
+		la, lb = lb, la
+	}
+	return (la + 0.05) / (lb + 0.05)
+}
+
+func TestSecondaryTextContrast(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fg   color.NRGBA
+		bg   color.NRGBA
+	}{
+		{"主文本/背景", colText, colBg},
+		{"次级文本/背景", colText2, colBg},
+		{"说明文字/卡片", colText3, colSurface},
+		{"说明文字/背景", colText3, colBg},
+		{"页脚/卡片", colText4, colSurface},
+		{"页脚/背景", colText4, colBg},
+		{"键帽标签", colKeyLabel, colKeyTop},
+		{"主强调色/背景", colAccent, colBg},
+		{"主强调色/卡片", colAccent, colSurface},
+		{"正常色/背景", colOk, colBg},
+		{"警示色/背景", colWarn, colBg},
+		{"紫电强调色/背景", colViolet, colBg},
+		{"危险色/背景", colDanger, colBg},
+	} {
+		got := contrastRatio(tc.fg, tc.bg)
+		t.Logf("%s 对比度 %.2f:1", tc.name, got)
+		if got < 4.5 {
+			t.Errorf("%s 对比度 %.2f:1，低于 4.5:1", tc.name, got)
+		}
+	}
+}
+
+func TestMissingTelemetryFormatting(t *testing.T) {
+	if got := utilOrDash(-1); got != "—" {
+		t.Errorf("缺失利用率=%q", got)
+	}
+	if got := utilOrDash(0); got != "0%" {
+		t.Errorf("真实零利用率=%q", got)
+	}
+	if got := tempOrDash(0); got != "—" {
+		t.Errorf("缺失温度=%q", got)
+	}
+	if got := voltOrDash(0); got != "—" {
+		t.Errorf("缺失电压=%q", got)
+	}
+	if got := mhzOrDash(0); got != "—" {
+		t.Errorf("缺失频率=%q", got)
+	}
+	if got := numOrDash(-1); got != "—" {
+		t.Errorf("负值读数=%q", got)
 	}
 }
