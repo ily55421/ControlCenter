@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gioui.org/layout"
+	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"controlcenter/internal/cpuoc"
@@ -82,7 +83,7 @@ func (g *GUI) pageCPU(gtx C) D {
 		for i := 0; i < 16; i++ {
 			params.ECores[i] = g.w.ecoreEd[i].value()
 		}
-		g.run("参数已写入 page6,后台 XTU 执行中", pgCPU, 800*time.Millisecond, func() error { return g.be.CPUApply(params) })
+		g.run("CPU 超频参数已保存并应用", pgCPU, 800*time.Millisecond, func() error { return g.be.CPUApply(params) })
 	}
 	if g.w.cpuDefB.clicked(gtx) {
 		g.run("已恢复默认", pgCPU, 500*time.Millisecond, func() error { return g.be.CPURestoreDefaults() })
@@ -92,20 +93,25 @@ func (g *GUI) pageCPU(gtx C) D {
 	// 核心输入列:显示编号由「字段数组起始下标」推导(编号 = off+1 起),
 	// 原先 E 核第二列绑定 ECores[8+i] 却仍按组内 i+1 显示 1-8(P0)。
 	coreInputs := func(get func(i int) *numField, gr coreGroup) layout.Widget {
-		rows := make([]layout.Widget, 0, gr.n)
+		rows := make([]layout.Widget, 0, gr.n*2-1)
 		for i := 0; i < gr.n; i++ {
 			i := i
+			if i > 0 {
+				rows = append(rows, vSpacer(sp4))
+			}
 			rows = append(rows, func(gtx C) D {
-				return row(gtx,
-					func(gtx C) D { return txt(gtx, gr.label(i), textStyle{Size: fsBody, Col: colText3}) },
-					hSpacer(sp8),
-					func(gtx C) D { return numBox(gtx, get(gr.off+i), 86) })
+				return controlRow(gtx, gr.label(i), func(gtx C) D { return numBox(gtx, get(gr.off+i), 86) })
 			})
 		}
 		return func(gtx C) D { return col(gtx, rows...) }
 	}
 	pget := func(i int) *numField { return &g.w.pcoreEd[i] }
 	eget := func(i int) *numField { return &g.w.ecoreEd[i] }
+	cpuField := func(label string, field *numField) layout.Widget {
+		return func(gtx C) D {
+			return controlRow(gtx, label, func(gtx C) D { return numBox(gtx, field, 86) })
+		}
+	}
 
 	return col(gtx,
 		func(gtx C) D {
@@ -117,69 +123,68 @@ func (g *GUI) pageCPU(gtx C) D {
 			return grid2(gtx, 1, 1,
 				func(gtx C) D {
 					return panel(gtx, "实时状态", func(gtx C) D {
-						return col(gtx,
-							func(gtx C) D { return kvRow(gtx, "当前频率", mhzOrDash(inf.CPUMHz)) },
-							func(gtx C) D { return kvRow(gtx, "电压", voltOrDash(inf.CPUVolt)) },
-							func(gtx C) D { return kvRow(gtx, "温度", tempOrDash(inf.CPUTemp)) },
-							func(gtx C) D { return kvRow(gtx, "利用率", utilOrDash(inf.CPUUtil)) },
-							func(gtx C) D { return kvRow(gtx, "内存频率", mhzOrDash(inf.MemMHz)) },
+						return hwPair(gtx, 216,
 							func(gtx C) D {
-								return kvRow(gtx, "Turbo 范围", rangeOrDash(inf.TurboMinMHz, inf.TurboMaxMHz, "MHz"))
+								return fieldBlock(gtx, "频率与倍频", func(gtx C) D {
+									return col(gtx,
+										func(gtx C) D { return kvRow(gtx, "当前频率", mhzOrDash(inf.CPUMHz)) },
+										func(gtx C) D { return kvRow(gtx, "Turbo 范围", rangeOrDash(inf.TurboMinMHz, inf.TurboMaxMHz, "MHz")) },
+										func(gtx C) D { return kvRow(gtx, "倍频范围", ratioOrDash(inf.RatioMin, inf.RatioMax)) },
+										func(gtx C) D { return kvRow(gtx, "内存频率", mhzOrDash(inf.MemMHz)) })
+								})
 							},
-							func(gtx C) D { return kvRow(gtx, "倍频范围", ratioOrDash(inf.RatioMin, inf.RatioMax)) },
-						)
+							func(gtx C) D {
+								return fieldBlock(gtx, "电压 / 温度 / 负载", func(gtx C) D {
+									return col(gtx,
+										func(gtx C) D { return kvRow(gtx, "电压", voltOrDash(inf.CPUVolt)) },
+										func(gtx C) D { return kvRow(gtx, "温度", tempOrDash(inf.CPUTemp)) },
+										func(gtx C) D { return kvRow(gtx, "利用率", utilOrDash(inf.CPUUtil)) })
+								})
+							})
 					})
 				},
 				func(gtx C) D {
 					return panel(gtx, "功耗与电压", func(gtx C) D {
 						return col(gtx,
 							func(gtx C) D {
-								return row(gtx, func(gtx C) D { return txt(gtx, "PL1 (W)", textStyle{Size: fsBody, Col: colText3}) },
-									hSpacer(6), func(gtx C) D { return numBox(gtx, &g.w.cpuPL1, 86) },
-									hSpacer(14), func(gtx C) D { return txt(gtx, "PL2 (W)", textStyle{Size: fsBody, Col: colText3}) },
-									hSpacer(6), func(gtx C) D { return numBox(gtx, &g.w.cpuPL2, 86) })
+								return formPair(gtx, cpuField("PL1 (W)", &g.w.cpuPL1), cpuField("PL2 (W)", &g.w.cpuPL2))
 							},
-							vSpacer(6),
+							vSpacer(sp6),
 							func(gtx C) D {
-								return row(gtx, func(gtx C) D { return txt(gtx, "PL 时间 (s)", textStyle{Size: fsBody, Col: colText3}) },
-									hSpacer(6), func(gtx C) D { return numBox(gtx, &g.w.cpuPLT, 86) },
-									hSpacer(14), func(gtx C) D { return txt(gtx, "VR Limit", textStyle{Size: fsBody, Col: colText3}) },
-									hSpacer(6), func(gtx C) D { return numBox(gtx, &g.w.cpuVR, 86) })
+								return formPair(gtx, cpuField("PL 时间 (s)", &g.w.cpuPLT), cpuField("VR Limit", &g.w.cpuVR))
 							},
-							vSpacer(6),
+							vSpacer(sp6),
 							func(gtx C) D {
-								return row(gtx, func(gtx C) D { return txt(gtx, "VR Auto", textStyle{Size: fsBody, Col: colText3}) },
-									hSpacer(6), func(gtx C) D { return switchBox(gtx, &g.w.cpuVRA) },
-									hSpacer(14), func(gtx C) D { return txt(gtx, "Override (V)", textStyle{Size: fsBody, Col: colText3}) },
-									hSpacer(6), func(gtx C) D { return numBox(gtx, &g.w.cpuOV, 86) })
+								return formPair(gtx,
+									func(gtx C) D { return controlRow(gtx, "VR Auto", func(gtx C) D { return switchBox(gtx, &g.w.cpuVRA) }) },
+									cpuField("Override (V)", &g.w.cpuOV))
 							},
-							vSpacer(6),
-							func(gtx C) D {
-								return row(gtx, func(gtx C) D { return txt(gtx, "核心电压偏移", textStyle{Size: fsBody, Col: colText3}) },
-									hSpacer(6), func(gtx C) D { return numBox(gtx, &g.w.cpuVO, 86) },
-									hSpacer(6), func(gtx C) D { return txt(gtx, "mV", textStyle{Size: fsBody2, Col: colText3}) })
-							})
+							vSpacer(sp6),
+							cpuField("核心电压偏移 (mV)", &g.w.cpuVO))
 					})
 				})
 		},
 		func(gtx C) D {
-			return grid2(gtx, 1, 1,
-				func(gtx C) D {
-					return panel(gtx, "P 核倍频 (1-10)", coreInputs(pget, coreGroup{off: 0, n: 10, pre: "P"}))
-				},
-				func(gtx C) D {
-					return panel(gtx, "E 核倍频 (1-16)", func(gtx C) D {
-						egs := ecoreFieldGroups()
-						return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-							layout.Flexed(1, coreInputs(eget, egs[0])),
-							layout.Flexed(1, coreInputs(eget, egs[1])))
+			return disclosurePanel(gtx, &g.w.cpuCorePanel, "核心倍频（高级）", "P 核 1–10 · E 核 1–16，修改后统一保存", func(gtx C) D {
+				return grid2(gtx, 1, 1,
+					func(gtx C) D {
+						return panel(gtx, "P 核倍频 (1-10)", func(gtx C) D {
+							return hwPair(gtx, 160,
+								coreInputs(pget, coreGroup{off: 0, n: 5, pre: "P"}),
+								coreInputs(pget, coreGroup{off: 5, n: 5, pre: "P"}))
+						})
+					},
+					func(gtx C) D {
+						return panel(gtx, "E 核倍频 (1-16)", func(gtx C) D {
+							egs := ecoreFieldGroups()
+							return hwPair(gtx, 160, coreInputs(eget, egs[0]), coreInputs(eget, egs[1]))
+						})
 					})
-				})
+			})
 		},
 		func(gtx C) D {
-			return row(gtx,
+			return hwActions(gtx,
 				func(gtx C) D { return g.w.cpuApplyB.layout(gtx, "保存并应用") },
-				hSpacer(12),
 				func(gtx C) D { return g.w.cpuDefB.layout(gtx, "恢复默认") })
 		})
 }
@@ -199,7 +204,7 @@ func (g *GUI) pageGPU(gtx C) D {
 	g.w.gm1.syncExt(int(gi.Saved1.Mem))
 	if g.w.gpuSaveB.Clicked(gtx) {
 		c0, m0, c1, m1 := g.w.gc0.value(), g.w.gm0.value(), g.w.gc1.value(), g.w.gm1.value()
-		g.run("GPU 偏移已下发", pgGPU, actDur, func() error { return g.be.GPUSave(c0, m0, c1, m1, dual) })
+		g.run("GPU 偏移已保存并应用", pgGPU, actDur, func() error { return g.be.GPUSave(c0, m0, c1, m1, dual) })
 	}
 	if g.w.gpuResetB.Clicked(gtx) {
 		g.run("已恢复默认", pgGPU, actDur, func() error { return g.be.GPUReset(dual) })
@@ -208,55 +213,42 @@ func (g *GUI) pageGPU(gtx C) D {
 	if gi.Ready {
 		readyTxt = "就绪"
 	}
+	offsetField := func(label string, slider *neonSlider) layout.Widget {
+		return func(gtx C) D {
+			return col(gtx,
+				func(gtx C) D {
+					return controlRow(gtx, label, func(gtx C) D {
+						return txt(gtx, fmt.Sprintf("%d MHz", slider.value()), textStyle{Size: fsBig, Col: colOk})
+					})
+				},
+				func(gtx C) D {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					return slider.layout(gtx)
+				})
+		}
+	}
 	offsetPanel := func(gtx C) D {
 		return col(gtx,
 			func(gtx C) D {
-				return row(gtx, func(gtx C) D { return txt(gtx, "GPU0 核心", textStyle{Size: fsBody, Col: colText3}) },
-					layout.Flexed(1, func(gtx C) D { return D{Size: gtx.Constraints.Min} }),
-					func(gtx C) D {
-						return txt(gtx, fmt.Sprintf("%d MHz", g.w.gc0.value()), textStyle{Size: fsBig, Col: colOk})
-					})
+				return formPair(gtx, offsetField("GPU0 核心偏移", g.w.gc0), offsetField("GPU0 显存偏移", g.w.gm0))
 			},
-			func(gtx C) D { return g.w.gc0.layout(gtx) },
-			func(gtx C) D {
-				return row(gtx, func(gtx C) D { return txt(gtx, "GPU0 显存", textStyle{Size: fsBody, Col: colText3}) },
-					layout.Flexed(1, func(gtx C) D { return D{Size: gtx.Constraints.Min} }),
-					func(gtx C) D {
-						return txt(gtx, fmt.Sprintf("%d MHz", g.w.gm0.value()), textStyle{Size: fsBig, Col: colOk})
-					})
-			},
-			func(gtx C) D { return g.w.gm0.layout(gtx) },
 			func(gtx C) D {
 				if !dual {
 					return D{}
 				}
-				return col(gtx,
-					vSpacer(8),
-					func(gtx C) D {
-						return row(gtx, func(gtx C) D { return txt(gtx, "GPU1 核心", textStyle{Size: fsBody, Col: colText3}) },
-							layout.Flexed(1, func(gtx C) D { return D{Size: gtx.Constraints.Min} }),
-							func(gtx C) D {
-								return txt(gtx, fmt.Sprintf("%d MHz", g.w.gc1.value()), textStyle{Size: fsBig, Col: colOk})
-							})
-					},
-					func(gtx C) D { return g.w.gc1.layout(gtx) },
-					func(gtx C) D {
-						return row(gtx, func(gtx C) D { return txt(gtx, "GPU1 显存", textStyle{Size: fsBody, Col: colText3}) },
-							layout.Flexed(1, func(gtx C) D { return D{Size: gtx.Constraints.Min} }),
-							func(gtx C) D {
-								return txt(gtx, fmt.Sprintf("%d MHz", g.w.gm1.value()), textStyle{Size: fsBig, Col: colOk})
-							})
-					},
-					func(gtx C) D { return g.w.gm1.layout(gtx) })
+				return col(gtx, vSpacer(sp8), func(gtx C) D {
+					return formPair(gtx, offsetField("GPU1 核心偏移", g.w.gc1), offsetField("GPU1 显存偏移", g.w.gm1))
+				})
 			},
-			vSpacer(12),
+			vSpacer(sp12),
 			func(gtx C) D {
-				return row(gtx, func(gtx C) D { return actBtn(gtx, &g.w.gpuSaveB, "保存并应用", btnPri, false) },
-					hSpacer(12), func(gtx C) D { return actBtn(gtx, &g.w.gpuResetB, "恢复默认", btnPlain, false) })
+				return hwActions(gtx,
+					func(gtx C) D { return actBtn(gtx, &g.w.gpuSaveB, "保存并应用", btnPri, false) },
+					func(gtx C) D { return actBtn(gtx, &g.w.gpuResetB, "恢复默认", btnPlain, false) })
 			},
-			vSpacer(6),
+			vSpacer(sp6),
 			func(gtx C) D {
-				return txt(gtx, "偏移量以设备设置格式写入,保存后立即生效", textStyle{Size: fsBody2, Col: colText3})
+				return txt(gtx, "调整偏移后点击“保存并应用”生效。", textStyle{Size: fsBody2, Col: colText3})
 			})
 	}
 	return col(gtx,
@@ -268,7 +260,7 @@ func (g *GUI) pageGPU(gtx C) D {
 		func(gtx C) D {
 			return grid2(gtx, 1, 1,
 				func(gtx C) D {
-					return panel(gtx, "GPU 资讯", func(gtx C) D {
+					return panel(gtx, "现有 GPU 状态", func(gtx C) D {
 						return col(gtx,
 							func(gtx C) D { return kvRow(gtx, "GPU 数量", strconv.Itoa(gi.Count)) },
 							func(gtx C) D { return kvRow(gtx, "基础频率", mhzOrDash(gi.BaseClock)) },
@@ -276,10 +268,25 @@ func (g *GUI) pageGPU(gtx C) D {
 							func(gtx C) D { return kvRow(gtx, "驱动", orDash(gi.Driver)) },
 							func(gtx C) D {
 								return kvRow(gtx, "当前生效", currentOffsetTxt(gi))
+							},
+							vSpacer(sp12),
+							func(gtx C) D {
+								return fieldBlock(gtx, "当前已保存偏移", func(gtx C) D {
+									return col(gtx,
+										func(gtx C) D {
+											return kvRow(gtx, "GPU0", fmt.Sprintf("核心 %d MHz / 显存 %d MHz", gi.Saved0.Core, gi.Saved0.Mem))
+										},
+										func(gtx C) D {
+											if !dual {
+												return D{}
+											}
+											return kvRow(gtx, "GPU1", fmt.Sprintf("核心 %d MHz / 显存 %d MHz", gi.Saved1.Core, gi.Saved1.Mem))
+										})
+								})
 							})
 					})
 				},
-				func(gtx C) D { return panel(gtx, "超频偏移 (MHz)", offsetPanel) })
+				func(gtx C) D { return panel(gtx, "编辑超频偏移 (MHz)", offsetPanel) })
 		})
 }
 
@@ -291,10 +298,10 @@ func (g *GUI) pageBat(gtx C) D {
 		return panel(gtx, "正在加载", func(gtx C) D { return txt(gtx, "正在读取电池信息…", textStyle{Size: fsBig, Col: colText3}) })
 	}
 	if g.w.batStartB.clicked(gtx) {
-		g.run("已下发", pgBat, 600*time.Millisecond, func() error { return g.be.BatteryRefresh("start") })
+		g.run("电池校准已开始", pgBat, 600*time.Millisecond, func() error { return g.be.BatteryRefresh("start") })
 	}
 	if g.w.batStopB.Clicked(gtx) {
-		g.run("已下发", pgBat, 400*time.Millisecond, func() error { return g.be.BatteryRefresh("stop") })
+		g.run("电池校准已停止", pgBat, 400*time.Millisecond, func() error { return g.be.BatteryRefresh("stop") })
 	}
 	// 无电池 / 未取到容量时不得显示"健康":Evaluate 在数据全空时同样返回 Healthy,
 	// 只能以设备是否报告设计容量作为"有电池数据"的判据(与 FlexiCharger 页一致)。
@@ -316,6 +323,13 @@ func (g *GUI) pageBat(gtx C) D {
 			hcTxt = "未知"
 		}
 	}
+	capacity, full, design, cycles, age, stop := "—", "—", "—", "—", "—", "—"
+	if hasBat {
+		capacity = pctOrDash(float32(s.CapacityPct))
+		full, design = mAhOrDash(s.FullCharge), mAhOrDash(s.Design)
+		cycles, age = numOrDash(s.CycleCount), yearsOrDash(s.AgeYears)
+		stop = pctOrDash(float32(s.StopThresh))
+	}
 	return col(gtx,
 		func(gtx C) D {
 			return pageHead(gtx, "电池", "健康度 / 校准状态与充放电控制", func(gtx C) D {
@@ -327,34 +341,48 @@ func (g *GUI) pageBat(gtx C) D {
 				func(gtx C) D {
 					return panel(gtx, "电池信息", func(gtx C) D {
 						return col(gtx,
-							func(gtx C) D { return kvRow(gtx, "循环次数", numOrDash(s.CycleCount)) },
-							func(gtx C) D { return kvRow(gtx, "满充容量", mAhOrDash(s.FullCharge)) },
-							func(gtx C) D { return kvRow(gtx, "设计容量", mAhOrDash(s.Design)) },
-							func(gtx C) D { return kvRow(gtx, "容量保持", pctOrDash(float32(s.CapacityPct))) },
-							func(gtx C) D { return kvRow(gtx, "使用年限", yearsOrDash(s.AgeYears)) },
-							func(gtx C) D { return kvRow(gtx, "停充阈值", pctOrDash(float32(s.StopThresh))) },
-							vSpacer(12),
 							func(gtx C) D {
-								return row(gtx, func(gtx C) D { return txt(gtx, "健康判定:", textStyle{Size: fsBody, Col: colText3}) },
-									hSpacer(10), func(gtx C) D { return badge(gtx, hcTxt, kind) })
-							})
+								return hwPair(gtx, 160,
+									func(gtx C) D {
+										return fieldBlock(gtx, "容量保持", func(gtx C) D { return txt(gtx, capacity, textStyle{Size: fsStat, Col: healthCol(kind)}) })
+									},
+									func(gtx C) D {
+										return fieldBlock(gtx, "健康状态", func(gtx C) D { return badge(gtx, hcTxt, kind) })
+									})
+							},
+							vSpacer(sp12),
+							func(gtx C) D { return kvRow(gtx, "满充容量", full) },
+							func(gtx C) D { return kvRow(gtx, "设计容量", design) },
+							func(gtx C) D { return kvRow(gtx, "循环次数", cycles) },
+							func(gtx C) D { return kvRow(gtx, "使用年限", age) },
+							func(gtx C) D { return kvRow(gtx, "停充阈值", stop) })
 					})
 				},
 				func(gtx C) D {
 					return panel(gtx, "电池校准", func(gtx C) D {
 						return col(gtx,
 							func(gtx C) D {
-								return txt(gtx, "校准会强制断开适配器放电,请接入电源后开始;整个过程可能耗时数小时。", textStyle{Size: fsBody2, Col: colText3})
+								return fieldBlock(gtx, "校准说明", func(gtx C) D {
+									return txt(gtx, "校准会强制断开适配器放电，请接入电源后开始；整个过程可能耗时数小时。", textStyle{Size: fsBody2, Col: colText3})
+								})
 							},
-							vSpacer(14),
+							vSpacer(sp16),
 							func(gtx C) D {
-								if s.Ongoing == 0 {
-									return row(gtx, func(gtx C) D { return g.w.batStartB.layout(gtx, "开始校准") })
-								}
-								return row(gtx,
-									func(gtx C) D { return badge(gtx, fmt.Sprintf("校准进行中(阶段 %d)", s.Ongoing), "warn") },
-									hSpacer(12),
-									func(gtx C) D { return actBtn(gtx, &g.w.batStopB, "停止", btnPlain, false) })
+								return fieldBlock(gtx, "校准状态与操作", func(gtx C) D {
+									status := "当前未在校准"
+									if s.Ongoing != 0 {
+										status = fmt.Sprintf("校准进行中（阶段 %d）", s.Ongoing)
+									}
+									return col(gtx,
+										func(gtx C) D { return txt(gtx, status, textStyle{Size: fsBody, Col: colText}) },
+										vSpacer(sp8),
+										func(gtx C) D {
+											if s.Ongoing == 0 {
+												return g.w.batStartB.layout(gtx, "开始校准")
+											}
+											return actBtn(gtx, &g.w.batStopB, "停止校准", btnPlain, false)
+										})
+								})
 							})
 					})
 				})
@@ -368,7 +396,7 @@ func (g *GUI) pageEnergy(gtx C) D {
 	hist := make([]float64, len(g.wattHist))
 	copy(hist, g.wattHist)
 	meta := g.histMeta
-	g.histMeta = meta
+	sampleTimes := append([]time.Time(nil), g.wattHistTimes...)
 	g.histMu.Unlock()
 
 	if g.w.enApply.Clicked(gtx) {
@@ -396,9 +424,22 @@ func (g *GUI) pageEnergy(gtx C) D {
 		})
 	}
 
-	nowTxt := "-- W"
+	schedule := func(label string, enabled *widget.Bool, start, end *numField) layout.Widget {
+		return func(gtx C) D {
+			return col(gtx,
+				func(gtx C) D { return controlRow(gtx, label, func(gtx C) D { return switchBox(gtx, enabled) }) },
+				vSpacer(sp6),
+				func(gtx C) D {
+					return hwPair(gtx, 160,
+						func(gtx C) D { return controlRow(gtx, "开始 (时)", func(gtx C) D { return numBox(gtx, start, 64) }) },
+						func(gtx C) D { return controlRow(gtx, "结束 (时)", func(gtx C) D { return numBox(gtx, end, 64) }) })
+				})
+		}
+	}
+	nowTxt, batTxt, pdTxt := "— W", "— Wh", "— W"
 	if len(hist) > 0 {
 		nowTxt = fmt.Sprintf("%.1f W", hist[len(hist)-1])
+		batTxt, pdTxt = fmt.Sprintf("%.1f Wh", meta.BatWh), fmt.Sprintf("%.0f W", meta.PD)
 	}
 	return col(gtx,
 		func(gtx C) D {
@@ -411,13 +452,15 @@ func (g *GUI) pageEnergy(gtx C) D {
 				func(gtx C) D {
 					return panel(gtx, "实时功耗", func(gtx C) D {
 						return col(gtx,
-							func(gtx C) D { return drawWattChart(gtx, hist) },
-							vSpacer(8),
+							func(gtx C) D { return drawWattChart(gtx, hist, sampleTimes) },
+							vSpacer(sp8),
 							func(gtx C) D {
-								return row(gtx, func(gtx C) D { return txt(gtx, nowTxt, textStyle{Size: fsStat, Col: colText}) },
-									hSpacer(14),
+								return hwPair(gtx, 200,
+									func(gtx C) D { return txt(gtx, nowTxt, textStyle{Size: fsStat, Col: colText}) },
 									func(gtx C) D {
-										return txt(gtx, fmt.Sprintf("电池 %.1f Wh · 适配器/PD %.0f W", meta.BatWh, meta.PD), textStyle{Size: fsBody, Col: colText3})
+										return col(gtx,
+											func(gtx C) D { return kvRow(gtx, "电池能量", batTxt) },
+											func(gtx C) D { return kvRow(gtx, "适配器 / PD", pdTxt) })
 									})
 							})
 					})
@@ -426,51 +469,31 @@ func (g *GUI) pageEnergy(gtx C) D {
 					return panel(gtx, "充放电阈值 / 调度", func(gtx C) D {
 						return col(gtx,
 							func(gtx C) D {
-								return row(gtx, func(gtx C) D { return txt(gtx, "充电上限 %", textStyle{Size: fsBody, Col: colText3}) },
-									hSpacer(6), func(gtx C) D {
-										return g.w.ecCL.layout(gtx)
+								return formPair(gtx,
+									func(gtx C) D {
+										return controlRow(gtx, "充电上限 (%)", func(gtx C) D { return g.w.ecCL.layout(gtx) })
 									},
-									hSpacer(14),
-									func(gtx C) D { return txt(gtx, "放电下限 %", textStyle{Size: fsBody, Col: colText3}) },
-									hSpacer(6), func(gtx C) D { return g.w.ecDL.layout(gtx) })
+									func(gtx C) D {
+										return controlRow(gtx, "放电下限 (%)", func(gtx C) D { return g.w.ecDL.layout(gtx) })
+									})
 							},
-							vSpacer(10),
+							vSpacer(sp12),
+							schedule("调度一", &g.w.es1on, &g.w.es1s, &g.w.es1e),
+							vSpacer(sp12),
+							schedule("调度二", &g.w.es2on, &g.w.es2s, &g.w.es2e),
+							vSpacer(sp12),
 							func(gtx C) D {
-								return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(func(gtx C) D { return txt(gtx, "调度一", textStyle{Size: fsBody, Col: colText}) }), layout.Rigid(vSpacer(2)))
+								return controlRow(gtx, "重复", func(gtx C) D { return g.w.esEv.layout(gtx) })
 							},
+							vSpacer(sp12),
 							func(gtx C) D {
-								return row(gtx, func(gtx C) D { return switchBox(gtx, &g.w.es1on) },
-									hSpacer(8),
-									func(gtx C) D { return numBox(gtx, &g.w.es1s, 64) },
-									func(gtx C) D { return txt(gtx, "时起", textStyle{Size: fsBody, Col: colText3}) },
-									func(gtx C) D { return numBox(gtx, &g.w.es1e, 64) },
-									func(gtx C) D { return txt(gtx, "时止", textStyle{Size: fsBody, Col: colText3}) })
+								return hwActions(gtx,
+									func(gtx C) D { return actBtn(gtx, &g.w.enApply, "应用节能计划", btnPri, false) },
+									func(gtx C) D { return actBtn(gtx, &g.w.enDisable, "停用", btnPlain, false) })
 							},
-							vSpacer(6),
+							vSpacer(sp6),
 							func(gtx C) D {
-								return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(func(gtx C) D { return txt(gtx, "调度二", textStyle{Size: fsBody, Col: colText}) }), layout.Rigid(vSpacer(2)))
-							},
-							func(gtx C) D {
-								return row(gtx, func(gtx C) D { return switchBox(gtx, &g.w.es2on) },
-									hSpacer(8),
-									func(gtx C) D { return numBox(gtx, &g.w.es2s, 64) },
-									func(gtx C) D { return txt(gtx, "时起", textStyle{Size: fsBody, Col: colText3}) },
-									func(gtx C) D { return numBox(gtx, &g.w.es2e, 64) },
-									func(gtx C) D { return txt(gtx, "时止", textStyle{Size: fsBody, Col: colText3}) })
-							},
-							vSpacer(8),
-							func(gtx C) D {
-								return row(gtx, func(gtx C) D { return txt(gtx, "重复", textStyle{Size: fsBody, Col: colText3}) },
-									hSpacer(8), func(gtx C) D { return g.w.esEv.layout(gtx) })
-							},
-							vSpacer(10),
-							func(gtx C) D {
-								return row(gtx, func(gtx C) D { return actBtn(gtx, &g.w.enApply, "应用节能计划", btnPri, false) },
-									hSpacer(12), func(gtx C) D { return actBtn(gtx, &g.w.enDisable, "停用", btnPlain, false) })
-							},
-							vSpacer(4),
-							func(gtx C) D {
-								return txt(gtx, "下发内容:时间同步 → 生效日 → 两个调度 → 使能 → 阈值", textStyle{Size: fsBody2, Col: colText3})
+								return txt(gtx, "应用后使用所设阈值与时段；停用将充电上限恢复为 100%、放电下限恢复为 95%。", textStyle{Size: fsBody2, Col: colText3})
 							})
 					})
 				})
@@ -566,75 +589,70 @@ func (g *GUI) pagePref(gtx C) D {
 		func(gtx C) D {
 			return grid2(gtx, 1, 1,
 				func(gtx C) D {
-					return col(gtx,
-						func(gtx C) D {
-							return panel(gtx, "键盘 Fn 键行为", func(gtx C) D {
-								return col(gtx,
-									func(gtx C) D {
-										return row(gtx, func(gtx C) D { return txt(gtx, "FnLock", textStyle{Size: fsBody, Col: colText3}) },
-											hSpacer(6), func(gtx C) D { return switchBox(gtx, &g.w.pfFnLock) },
-											hSpacer(14), func(gtx C) D { return txt(gtx, "Win 键启用", textStyle{Size: fsBody, Col: colText3}) },
-											hSpacer(6), func(gtx C) D { return switchBox(gtx, &g.w.pfWin) },
-											hSpacer(14), func(gtx C) D { return txt(gtx, "Win+Fn 切换", textStyle{Size: fsBody, Col: colText3}) },
-											hSpacer(6), func(gtx C) D { return switchBox(gtx, &g.w.pfFnWin) })
-									},
-									vSpacer(10),
-									func(gtx C) D {
-										return row(gtx, func(gtx C) D { return actBtn(gtx, &g.w.pfKbApply, "应用", btnPri, false) },
-											hSpacer(12), func(gtx C) D { return txt(gtx, "应用后立即生效", textStyle{Size: fsBody2, Col: colText3}) })
-									})
-							})
-						},
-						func(gtx C) D {
-							return panel(gtx, "显示", func(gtx C) D {
-								return col(gtx,
-									func(gtx C) D {
-										return row(gtx, func(gtx C) D { return txt(gtx, "蓝光过滤", textStyle{Size: fsBody, Col: colText3}) },
-											hSpacer(8), func(gtx C) D {
-												return txt(gtx, fmt.Sprintf("%d/10", g.w.pfBL.value()), textStyle{Size: fsBig, Col: colOk})
-											})
-									},
-									func(gtx C) D { return g.w.pfBL.layout(gtx) },
-									vSpacer(8),
-									func(gtx C) D {
-										return row(gtx, func(gtx C) D { return txt(gtx, "PgUp/PgDn 启用", textStyle{Size: fsBody, Col: colText3}) },
-											hSpacer(8), func(gtx C) D { return switchBox(gtx, &g.w.pfPg) },
-											hSpacer(14), func(gtx C) D { return actBtn(gtx, &g.w.pfDispApply, "应用", btnPri, false) })
-									})
-							})
-						})
+					return panel(gtx, "键盘 Fn 键行为", func(gtx C) D {
+						return col(gtx,
+							func(gtx C) D {
+								return controlRow(gtx, "FnLock", func(gtx C) D { return switchBox(gtx, &g.w.pfFnLock) })
+							},
+							vSpacer(sp4),
+							func(gtx C) D {
+								return controlRow(gtx, "Win 键启用", func(gtx C) D { return switchBox(gtx, &g.w.pfWin) })
+							},
+							vSpacer(sp4),
+							func(gtx C) D {
+								return controlRow(gtx, "Win+Fn 切换", func(gtx C) D { return switchBox(gtx, &g.w.pfFnWin) })
+							},
+							vSpacer(sp12),
+							func(gtx C) D { return actBtn(gtx, &g.w.pfKbApply, "应用", btnPri, false) })
+					})
 				},
 				func(gtx C) D {
-					return col(gtx,
-						func(gtx C) D {
-							return panel(gtx, "GPU 模式切换(需重启)", func(gtx C) D {
-								if len(gpuOpts) == 0 {
-									return txt(gtx, "本机不支持 GPU 模式切换", textStyle{Size: fsBody2, Col: colText3})
-								}
-								return col(gtx,
-									func(gtx C) D {
-										return row(gtx, func(gtx C) D { return g.w.pfGPU.layout(gtx) },
-											hSpacer(14), func(gtx C) D { return g.w.pfGPUApply.layout(gtx, "应用模式") })
-									},
-									vSpacer(6),
-									func(gtx C) D {
-										return txt(gtx, "下发后需手动重启生效,请先保存工作", textStyle{Size: fsBody2, Col: colText3})
-									})
+					return panel(gtx, "显示", func(gtx C) D {
+						return col(gtx,
+							func(gtx C) D {
+								return controlRow(gtx, "蓝光过滤", func(gtx C) D {
+									return txt(gtx, fmt.Sprintf("%d/10", g.w.pfBL.value()), textStyle{Size: fsBig, Col: colOk})
+								})
+							},
+							func(gtx C) D {
+								gtx.Constraints.Min.X = gtx.Constraints.Max.X
+								return g.w.pfBL.layout(gtx)
+							},
+							vSpacer(sp8),
+							func(gtx C) D {
+								return controlRow(gtx, "PgUp/PgDn 启用", func(gtx C) D { return switchBox(gtx, &g.w.pfPg) })
+							},
+							vSpacer(sp12),
+							func(gtx C) D { return actBtn(gtx, &g.w.pfDispApply, "应用", btnPri, false) })
+					})
+				})
+		},
+		func(gtx C) D {
+			return grid2(gtx, 1, 1,
+				func(gtx C) D {
+					return panel(gtx, "GPU 模式切换(需重启)", func(gtx C) D {
+						if len(gpuOpts) == 0 {
+							return txt(gtx, "本机不支持 GPU 模式切换", textStyle{Size: fsBody2, Col: colText3})
+						}
+						return col(gtx,
+							func(gtx C) D { return g.w.pfGPU.layout(gtx) },
+							vSpacer(sp12),
+							func(gtx C) D { return g.w.pfGPUApply.layout(gtx, "应用模式") },
+							vSpacer(sp6),
+							func(gtx C) D {
+								return txt(gtx, "应用后需手动重启生效，请先保存工作。", textStyle{Size: fsBody2, Col: colText3})
 							})
-						},
-						func(gtx C) D {
-							return panel(gtx, "界面语言", func(gtx C) D {
-								return col(gtx,
-									func(gtx C) D {
-										return row(gtx, func(gtx C) D { return g.w.pfLang.layout(gtx) },
-											hSpacer(14), func(gtx C) D { return actBtn(gtx, &g.w.pfLangApply, "应用", btnPri, false) })
-									},
-									vSpacer(6),
-									func(gtx C) D {
-										return txt(gtx, "应用后保存语言设置", textStyle{Size: fsBody2, Col: colText3})
-									})
-							})
-						})
+					})
+				},
+				func(gtx C) D {
+					return panel(gtx, "界面语言", func(gtx C) D {
+						return col(gtx,
+							func(gtx C) D { return g.w.pfLang.layout(gtx) },
+							vSpacer(sp12),
+							func(gtx C) D { return actBtn(gtx, &g.w.pfLangApply, "应用", btnPri, false) },
+							vSpacer(sp6),
+							func(gtx C) D { return txt(gtx, "应用后保存语言设置", textStyle{Size: fsBody2, Col: colText3}) })
+					})
 				})
 		},
 		func(gtx C) D {
@@ -667,6 +685,25 @@ func (g *GUI) pagePref(gtx C) D {
 			return pageFooter(gtx, "设置修改仅保存在本机", fmt.Sprintf("Control Center Go · %s", uiBuild))
 		},
 	)
+}
+
+// hwPair 用于核心列和紧凑摘要；不足最小列宽时整列下移，控件只布局一次。
+func hwPair(gtx C, minColumn unit.Dp, left, right layout.Widget) D {
+	if gtx.Constraints.Max.X < gtx.Dp(2*minColumn+sp16) {
+		return col(gtx, left, vSpacer(sp8), right)
+	}
+	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+		layout.Flexed(1, left),
+		layout.Rigid(hSpacer(sp16)),
+		layout.Flexed(1, right))
+}
+
+// hwActions 保持操作成组；窄卡片中将第二个按钮移至下一行。
+func hwActions(gtx C, primary, secondary layout.Widget) D {
+	if gtx.Constraints.Max.X < gtx.Dp(320) {
+		return col(gtx, primary, vSpacer(sp8), secondary)
+	}
+	return row(gtx, primary, hSpacer(sp12), secondary)
 }
 
 // mhzOrDash 频率读数:0 表示该通道没取到(无 XTU/BIOS 支持时恒零),
@@ -720,5 +757,5 @@ func currentOffsetTxt(gi GPUOCOut) string {
 	if !gi.Ready && gi.Current.Core == 0 && gi.Current.Mem == 0 {
 		return "—"
 	}
-	return fmt.Sprintf("核心 %d / 显存 %d MHz", gi.Current.Core, gi.Current.Mem)
+	return fmt.Sprintf("核心 %d MHz / 显存 %d MHz", gi.Current.Core, gi.Current.Mem)
 }

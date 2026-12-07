@@ -328,7 +328,7 @@ func pageHead(gtx C, title, sub string, right layout.Widget) D {
 				return D{Size: image.Pt(w, h)}
 			}),
 			layout.Rigid(hSpacer(sp12)),
-			layout.Rigid(func(gtx C) D {
+			layout.Flexed(1, func(gtx C) D {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx C) D {
 						return txt(gtx, title, textStyle{Size: fsPageTitle, Col: colText, W: font.Bold})
@@ -343,7 +343,7 @@ func pageHead(gtx C, title, sub string, right layout.Widget) D {
 					}),
 				)
 			}),
-			layout.Flexed(1, func(gtx C) D { return D{Size: gtx.Constraints.Min} }), // 弹性占位:把右侧内容推到右端
+			layout.Rigid(hSpacer(sp12)),
 			layout.Rigid(func(gtx C) D {
 				if right == nil {
 					return D{}

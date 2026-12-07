@@ -9,6 +9,7 @@ import (
 	draw "image/draw"
 	"math"
 	"sync"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
@@ -141,12 +142,12 @@ func dialSized(gtx C, wDp, hDp int, val, maxV float32, o dialOpt) D {
 // ---------- 功耗折线图 ----------
 
 // drawWattChart 60 点历史功耗曲线(坐标 + 网格 + 发光折线)。
-func drawWattChart(gtx C, data []float64) D {
+func drawWattChart(gtx C, data []float64, sampled ...[]time.Time) D {
 	w, h := gtx.Constraints.Max.X, gtx.Dp(170)
 	plot := image.Rect(gtx.Dp(44), gtx.Dp(12), maxI(gtx.Dp(45), w-gtx.Dp(10)), maxI(gtx.Dp(13), h-gtx.Dp(24)))
 	maxV := 30.0
 	for _, v := range data {
-		if v > maxV {
+		if !math.IsNaN(v) && !math.IsInf(v, 0) && v > maxV {
 			maxV = v
 		}
 	}
@@ -159,26 +160,34 @@ func drawWattChart(gtx C, data []float64) D {
 		d := measureText(gtx, label, axisStyle)
 		drawTextAt(gtx, maxI(0, plot.Min.X-gtx.Dp(8)-d.Size.X), y-d.Size.Y/2, label, axisStyle)
 	}
-	leftLabel := "60 秒前"
-	drawTextAt(gtx, plot.Min.X, plot.Max.Y+gtx.Dp(6), leftLabel, axisStyle)
-	rightLabel := "现在"
-	d := measureText(gtx, rightLabel, axisStyle)
-	drawTextAt(gtx, plot.Max.X-d.Size.X, plot.Max.Y+gtx.Dp(6), rightLabel, axisStyle)
-	if len(data) < 2 {
-		centerTextAt(gtx, float32(plot.Min.X+plot.Max.X)/2, float32(plot.Min.Y+plot.Max.Y)/2, "暂无采样数据", textStyle{Size: fsBody2, Col: colText3})
-		return D{Size: image.Pt(w, h)}
+	drawTextAt(gtx, plot.Min.X, plot.Max.Y+gtx.Dp(6), "60 秒前", axisStyle)
+	d := measureText(gtx, "现在", axisStyle)
+	drawTextAt(gtx, plot.Max.X-d.Size.X, plot.Max.Y+gtx.Dp(6), "现在", axisStyle)
+	var times []time.Time
+	if len(sampled) > 0 {
+		times = sampled[0]
 	}
-	pts := make([]f32.Point, len(data))
-	for i, v := range data {
-		x := float32(plot.Max.X) - float32(len(data)-1-i)/59*float32(plot.Dx())
-		y := float32(plot.Max.Y) - clamp01(float32(v/maxV))*float32(plot.Dy())
-		pts[i] = f32.Pt(x, y)
+	runs := chartRuns(data, times, plot, maxV, chartClock(gtx, times))
+	hasLine := false
+	for _, points := range runs {
+		hasLine = hasLine || len(points) >= 2
 	}
-	plotStack := clip.Rect(plot).Push(gtx.Ops)
-	polyline(gtx, pts, px(gtx, 6), alpha(pal.Cyan, 0x30), false)
-	polyline(gtx, pts, px(gtx, 2), pal.Cyan, false)
-	fillCircle(gtx, pts[len(pts)-1].X, pts[len(pts)-1].Y, px(gtx, 2.5), pal.Cyan)
-	plotStack.Pop()
+	if !hasLine {
+		message := "暂无采样数据"
+		if len(runs) > 0 {
+			message = "正在积累采样数据"
+		}
+		centerTextAt(gtx, float32(plot.Min.X+plot.Max.X)/2, float32(plot.Min.Y+plot.Max.Y)/2, message, textStyle{Size: fsBody2, Col: colText3})
+	}
+	defer clip.Rect(plot).Push(gtx.Ops).Pop()
+	for _, points := range runs {
+		if len(points) >= 2 {
+			polyline(gtx, points, px(gtx, 6), alpha(pal.Cyan, 0x30), false)
+			polyline(gtx, points, px(gtx, 2), pal.Cyan, false)
+		}
+		p := points[len(points)-1]
+		fillCircle(gtx, p.X, p.Y, px(gtx, 2.5), pal.Cyan)
+	}
 	return D{Size: image.Pt(w, h)}
 }
 
@@ -722,12 +731,14 @@ func fnBsChip(gtx C) D {
 // chartSeries 一条曲线(数据 0..max)。
 type chartSeries struct {
 	data  []float64
+	times []time.Time
 	max   float64
 	col   color.NRGBA
 	label string
+	unit  string
 }
 
-// drawMultiChart 双序列实时曲线:坐标 + 图例当前值,60 点滚动窗口。
+// drawMultiChart 使用真实采样时间，缺失数据和中断区间不连接。
 func drawMultiChart(gtx C, hDp int, series []chartSeries) D {
 	w, h := gtx.Constraints.Max.X, gtx.Dp(unit.Dp(hDp))
 	plot := image.Rect(gtx.Dp(36), gtx.Dp(28), maxI(gtx.Dp(37), w-gtx.Dp(10)), maxI(gtx.Dp(29), h-gtx.Dp(22)))
@@ -746,19 +757,24 @@ func drawMultiChart(gtx C, hDp int, series []chartSeries) D {
 		drawTextAt(gtx, maxI(0, plot.Min.X-gtx.Dp(6)-d.Size.X), y-d.Size.Y/2, label, axisStyle)
 	}
 	drawTextAt(gtx, plot.Min.X, plot.Max.Y+gtx.Dp(5), "60 秒前", axisStyle)
-	rightLabel := "现在"
-	d := measureText(gtx, rightLabel, axisStyle)
-	drawTextAt(gtx, plot.Max.X-d.Size.X, plot.Max.Y+gtx.Dp(5), rightLabel, axisStyle)
-
-	x := 0
-	hasData := false
-	for _, s := range series {
+	d := measureText(gtx, "现在", axisStyle)
+	drawTextAt(gtx, plot.Max.X-d.Size.X, plot.Max.Y+gtx.Dp(5), "现在", axisStyle)
+	runs := make([][][]f32.Point, len(series))
+	x, pointsCount, hasLine := 0, 0, false
+	for i, s := range series {
+		now := chartClock(gtx, s.times)
+		runs[i] = chartRuns(s.data, s.times, plot, s.max, now)
+		for _, points := range runs[i] {
+			pointsCount += len(points)
+			hasLine = hasLine || len(points) >= 2
+		}
 		cur := s.label + " —"
 		if len(s.data) > 0 {
-			cur = fmt.Sprintf("%s %.0f", s.label, s.data[len(s.data)-1])
-		}
-		if len(s.data) >= 2 {
-			hasData = true
+			v := s.data[len(s.data)-1]
+			fresh := len(s.times) != len(s.data) || len(s.times) == 0 || now.Sub(s.times[len(s.times)-1]) <= historyWindow
+			if fresh && !math.IsNaN(v) && !math.IsInf(v, 0) {
+				cur = fmt.Sprintf("%s %.0f%s", s.label, v, s.unit)
+			}
 		}
 		st := textStyle{Size: fsSmall, Col: s.col}
 		td := measureText(gtx, cur, st)
@@ -766,26 +782,24 @@ func drawMultiChart(gtx C, hDp int, series []chartSeries) D {
 		drawTextAt(gtx, x+gtx.Dp(12), gtx.Dp(4), cur, st)
 		x += td.Size.X + gtx.Dp(26)
 	}
-	if !hasData {
-		centerTextAt(gtx, float32(plot.Min.X+plot.Max.X)/2, float32(plot.Min.Y+plot.Max.Y)/2, "暂无采样数据", textStyle{Size: fsBody2, Col: colText3})
-		return D{Size: image.Pt(w, h)}
-	}
-	plotStack := clip.Rect(plot).Push(gtx.Ops)
-	for _, s := range series {
-		if len(s.data) < 2 {
-			continue
+	if !hasLine {
+		message := "暂无有效采样"
+		if pointsCount > 0 {
+			message = "正在积累采样数据"
 		}
-		pts := make([]f32.Point, len(s.data))
-		for i, v := range s.data {
-			xPt := float32(plot.Max.X) - float32(len(s.data)-1-i)/59*float32(plot.Dx())
-			yPt := float32(plot.Max.Y) - clamp01(float32(v/s.max))*float32(plot.Dy())
-			pts[i] = f32.Pt(xPt, yPt)
-		}
-		polyline(gtx, pts, px(gtx, 5), alpha(s.col, 0x28), false)
-		polyline(gtx, pts, px(gtx, 1.6), s.col, false)
-		fillCircle(gtx, pts[len(pts)-1].X, pts[len(pts)-1].Y, px(gtx, 2.2), s.col)
+		centerTextAt(gtx, float32(plot.Min.X+plot.Max.X)/2, float32(plot.Min.Y+plot.Max.Y)/2, message, textStyle{Size: fsBody2, Col: colText3})
 	}
-	plotStack.Pop()
+	defer clip.Rect(plot).Push(gtx.Ops).Pop()
+	for i, s := range series {
+		for _, points := range runs[i] {
+			if len(points) >= 2 {
+				polyline(gtx, points, px(gtx, 5), alpha(s.col, 0x28), false)
+				polyline(gtx, points, px(gtx, 1.6), s.col, false)
+			}
+			p := points[len(points)-1]
+			fillCircle(gtx, p.X, p.Y, px(gtx, 2.2), s.col)
+		}
+	}
 	return D{Size: image.Pt(w, h)}
 }
 

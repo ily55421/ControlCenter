@@ -253,6 +253,9 @@ func card(gtx C, o cardOpt, body layout.Widget) D {
 			return cardHead(gtx, o)
 		}
 		bodyBlock := func(gtx C) D {
+			if body == nil {
+				return D{}
+			}
 			return layout.Inset{
 				Left: cardPadX, Right: cardPadX,
 				Top: cardPadY, Bottom: cardPadY,
@@ -308,7 +311,7 @@ func cardHead(gtx C, o cardOpt) D {
 				kids := []layout.FlexChild{cardHeadTitle(o)}
 				if o.action != nil {
 					kids = append(kids,
-						layout.Flexed(1, func(gtx C) D { return D{Size: gtx.Constraints.Min} }),
+						layout.Rigid(hSpacer(sp12)),
 						layout.Rigid(func(gtx C) D {
 							return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 								layout.Rigid(o.action))
@@ -323,7 +326,7 @@ func cardHead(gtx C, o cardOpt) D {
 
 // cardHeadTitle 头部左组:可选图标胶囊 + 标题(副标题在其下方)。
 func cardHeadTitle(o cardOpt) layout.FlexChild {
-	return layout.Rigid(func(gtx C) D {
+	return layout.Flexed(1, func(gtx C) D {
 		gtx.Constraints.Min.Y = 0
 		kids := make([]layout.FlexChild, 0, 3)
 		if o.icon != "" {
@@ -334,18 +337,18 @@ func cardHeadTitle(o cardOpt) layout.FlexChild {
 		}
 		texts := []layout.FlexChild{
 			layout.Rigid(func(gtx C) D {
-				return txt(gtx, o.title, textStyle{Size: fsCardTitle, Col: colText, W: font.Bold})
+				return txt(gtx, o.title, textStyle{Size: fsCardTitle, Col: colText, W: font.Bold, Lines: 1})
 			}),
 		}
 		if o.sub != "" {
 			texts = append(texts,
 				layout.Rigid(vSpacer(2)),
 				layout.Rigid(func(gtx C) D {
-					return txt(gtx, o.sub, textStyle{Size: fsSmall, Col: colText3})
+					return txt(gtx, o.sub, textStyle{Size: fsSmall, Col: colText3, Lines: 1})
 				}),
 			)
 		}
-		kids = append(kids, layout.Rigid(func(gtx C) D {
+		kids = append(kids, layout.Flexed(1, func(gtx C) D {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, texts...)
 		}))
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx, kids...)

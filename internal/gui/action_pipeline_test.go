@@ -166,6 +166,9 @@ func TestProductionSystemActionsReachTransport(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			gui, transport := pipelineGUI(t)
+			if tc.name == "save curve" {
+				gui.w.curvePanel.open = true
+			}
 			var ops op.Ops
 			var router input.Router
 			render := func() {

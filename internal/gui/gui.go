@@ -139,8 +139,9 @@ type GUI struct {
 	cpuDial, fanCpuDial, fanGpuDial, chDial animVal
 
 	// CPU 历史(1s 一点 × 60 = 1 分钟窗口;轮询协程写/UI 读)
-	cpuTempH []float64
-	cpuUtilH []float64
+	cpuTempH     []float64
+	cpuUtilH     []float64
+	cpuHistTimes []time.Time
 
 	// 风扇曲线拖拽状态(-1 = 无)
 	curveDragFan, curveDragPt int
@@ -156,9 +157,10 @@ type GUI struct {
 	prefSnap atomic.Pointer[Pref]
 
 	// 节能页历史
-	histMu   sync.Mutex
-	wattHist []float64
-	histMeta EnergySampleOut
+	histMu        sync.Mutex
+	wattHist      []float64
+	histMeta      EnergySampleOut
+	wattHistTimes []time.Time
 
 	// 色环交互
 	wheelAngle float64
@@ -304,7 +306,11 @@ func Run(be *Backend, page string, nav <-chan string, onQuit func()) error {
 			e.Frame(gtx.Ops)
 		case app.ConfigEvent:
 			g.maximized = e.Config.Mode == app.Maximized
-			g.paused.Store(e.Config.Mode == app.Minimized)
+			nowPaused := e.Config.Mode == app.Minimized
+			wasPaused := g.paused.Swap(nowPaused)
+			if wasPaused && !nowPaused {
+				g.resetPageHistory()
+			}
 			g.win.Invalidate()
 		}
 	}
@@ -347,9 +353,23 @@ func (g *GUI) drainMsgs() {
 
 // navTo 切页并刷新该页快照(UI 线程)。
 func (g *GUI) navTo(p int) {
+	if g.page != p {
+		g.resetPageHistory()
+	}
 	g.page = p
 	g.pageAtomic.Store(int32(p))
 	g.refreshFor(p)
+}
+
+// 页面历史仅反映当前连续采样区间；切页或恢复窗口后重新积累。
+func (g *GUI) resetPageHistory() {
+	g.histMu.Lock()
+	g.cpuTempH = nil
+	g.cpuUtilH = nil
+	g.cpuHistTimes = nil
+	g.wattHist = nil
+	g.wattHistTimes = nil
+	g.histMu.Unlock()
 }
 
 func (g *GUI) refreshFor(p int) {
@@ -443,27 +463,17 @@ func (g *GUI) pollLoop() {
 				freq = ci.CPUMHz
 			}
 			g.live.Store(&LiveSnap{Live: live, Ci: ci, Util: util, FreqMHz: freq, Temp: temp})
-			// CPU 历史(温度/利用率,60 点滚动,1s 采样 = 1 分钟窗口)
-			g.histMu.Lock()
-			g.cpuTempH = append(g.cpuTempH, float64(temp))
-			g.cpuUtilH = append(g.cpuUtilH, float64(util))
-			if len(g.cpuTempH) > 60 {
-				g.cpuTempH = g.cpuTempH[1:]
-				g.cpuUtilH = g.cpuUtilH[1:]
+			if g.pageAtomic.Load() == pgSystem && !g.paused.Load() {
+				g.recordCPUHistory(time.Now(), temp, util)
 			}
-			g.histMu.Unlock()
 			g.win.Invalidate()
 		}
 		if page == pgEnergy && now.Sub(lastWatt) >= time.Second {
 			lastWatt = now
 			s := g.be.EnergySample()
-			g.histMu.Lock()
-			g.wattHist = append(g.wattHist, s.Watt)
-			if len(g.wattHist) > 60 {
-				g.wattHist = g.wattHist[1:]
+			if g.pageAtomic.Load() == pgEnergy && !g.paused.Load() {
+				g.recordWattHistory(time.Now(), s)
 			}
-			g.histMeta = s
-			g.histMu.Unlock()
 			g.win.Invalidate()
 		}
 		if page == pgSystem && now.Sub(lastSys) >= 15*time.Second {

@@ -37,7 +37,7 @@ func (g *GUI) pageSystem(gtx C) D {
 	if g.w.systemSource != s {
 		g.w.systemSource = s
 		g.w.noiseless.Value = s.opts.Noiseless
-		g.w.dustResume.Value = s.ad.Resume
+		g.w.syncDustResume(s.ad.Resume)
 	}
 
 	// ----- 交互(布局期处理点击) -----
@@ -89,6 +89,9 @@ func (g *GUI) pageSystem(gtx C) D {
 	if g.w.fanSave.Clicked(gtx) {
 		var in [3]FanTableOut
 		for i := 0; i < 3; i++ {
+			if !validFanTable(s.tables[i]) {
+				continue
+			}
 			e := &g.w.curveEd[i]
 			in[i] = FanTableOut{T1: e[0].value(), T2: e[1].value(), T3: e[2].value(), D1: e[3].value(), D2: e[4].value(), D3: e[5].value()}
 		}
@@ -104,215 +107,202 @@ func (g *GUI) pageSystem(gtx C) D {
 	g.w.fanOffset.syncExt(s.fanCfg.Offset)
 	g.w.blSlider.syncExt(s.opts.BlueLight)
 
-	// ----- 布局 -----
-	// 页头(标题层级) → 模式标签 → 双列内容 → 页脚信息条(收口,消灭底部死黑)
+	// 先展示实时状态，再展示常用控制；高级编辑独立折叠并使用全宽。
 	return col(gtx,
-		func(gtx C) D {
-			return pageHead(gtx, "系统监控", "实时利用率 / 温度 / 风扇转速与模式切换", func(gtx C) D {
-				return pillBadge(gtx, modeNames[s.st.Mode], colAccent)
-			})
-		},
-		func(gtx C) D { return g.modeTabsRow(gtx, s) },
-		vSpacer(14),
+		func(gtx C) D { return g.systemHeader(gtx, s) },
+		func(gtx C) D { return g.systemOverview(gtx, live) },
 		func(gtx C) D {
 			return grid2(gtx, 5, 4,
 				func(gtx C) D { return g.systemLeft(gtx, s, live) },
 				func(gtx C) D { return g.systemRight(gtx, s, live) })
 		},
 		func(gtx C) D {
-			right := ""
-			if live != nil {
-				right = fmt.Sprintf("%s · %s · %s · 风扇偏移 %d%%",
-					mhzOrDash(live.FreqMHz), utilOrDash(live.Util), tempOrDash(live.Temp), s.fanCfg.Offset)
+			n := 0
+			for _, table := range s.tables {
+				if validFanTable(table) {
+					n++
+				}
 			}
-			return pageFooter(gtx, fmt.Sprintf("%s %s · %s", orDash(s.st.Manufacturer),
-				s.st.Product, modeNames[s.st.Mode]), right)
+			summary := fmt.Sprintf("%d 条可编辑曲线 · 保存后启用", n)
+			d := disclosurePanel(gtx, &g.w.curvePanel, "自定义风扇曲线", summary, func(gtx C) D {
+				var temps [3]int
+				if live != nil {
+					temps = [3]int{live.Live.CPU.Temp, live.Live.GPU1.Temp, live.Live.GPU2.Temp}
+				}
+				return col(gtx,
+					func(gtx C) D { return g.curveRow(gtx, s, temps) },
+					vSpacer(sp12),
+					func(gtx C) D {
+						save := func(gtx C) D { return actBtn(gtx, &g.w.fanSave, "保存并启用自定义曲线", btnPri, n == 0) }
+						reset := func(gtx C) D { return actBtn(gtx, &g.w.fanReset, "恢复默认曲线", btnPlain, false) }
+						if gtx.Constraints.Max.X < gtx.Dp(420) {
+							return col(gtx, save, vSpacer(sp8), reset)
+						}
+						return row(gtx, save, hSpacer(sp12), reset)
+					})
+			})
+			if !g.w.curvePanel.open {
+				g.cancelCurveDrag()
+			}
+			return d
+		},
+		func(gtx C) D {
+			return grid2(gtx, 1, 1,
+				func(gtx C) D { return g.systemMaintenance(gtx, s) },
+				func(gtx C) D { return g.systemDetails(gtx, s, live) })
+		},
+		func(gtx C) D {
+			return pageFooter(gtx, "模式切换即时生效 · 曲线编辑需保存", fmt.Sprintf("Control Center Go · %s", uiBuild))
 		},
 	)
 }
 
-// fanTabPicked 分段控件选中风扇模式后下发(下标对应 fanTabModes)。
+func fanModeName(mode int) string {
+	if mode >= 0 && mode < len(fanModes) {
+		return fanModes[mode]
+	}
+	return "未知模式"
+}
+
+func fanModeSelection(mode int) int {
+	for i, m := range fanTabModes {
+		if mode == m {
+			return i
+		}
+	}
+	return -1
+}
+
+// fanTabPicked 保留原模式值；选择自定义时直接打开编辑区。
 func (g *GUI) fanTabPicked(j int) {
 	if j < 0 || j >= len(fanTabModes) {
 		return
 	}
 	m := fanTabModes[j]
-	g.run("风扇模式:"+fanModes[m], pgSystem, 400*time.Millisecond, func() error { return g.be.SetFanMode(m) })
+	if m == 6 {
+		g.w.curvePanel.open = true
+	}
+	g.run("风扇模式:"+fanModeName(m), pgSystem, 400*time.Millisecond, func() error { return g.be.SetFanMode(m) })
+}
+
+func (g *GUI) systemHeader(gtx C, s *sysSnap) D {
+	if gtx.Constraints.Max.X < gtx.Dp(gridPairW) {
+		return col(gtx,
+			func(gtx C) D { return pageHead(gtx, "系统监控", "CPU 负载、温度与散热状态", nil) },
+			func(gtx C) D { return g.modeTabsRow(gtx, s) },
+			vSpacer(sp12))
+	}
+	return pageHead(gtx, "系统监控", "CPU 负载、温度与散热状态", func(gtx C) D {
+		gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(380), gtx.Dp(380)
+		return g.modeTabsRow(gtx, s)
+	})
 }
 
 func (g *GUI) modeTabsRow(gtx C, s *sysSnap) D {
-	return centerRow(gtx,
+	return col(gtx,
+		func(gtx C) D { return txt(gtx, "运行模式", textStyle{Size: fsSmall, Col: colText3}) },
+		vSpacer(sp4),
 		func(gtx C) D {
 			var tabs []layout.Widget
-			for i := 0; i < 5; i++ {
+			for i := range modeShort {
 				i := i
 				tabs = append(tabs, func(gtx C) D { return drawTab(gtx, &g.w.modeTab[i], modeShort[i], s.st.Mode == i, false, false) })
 			}
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceAround}.Layout(gtx, flexWrap(tabs...)...)
+			return centerRow(gtx, tabs...)
 		})
 }
 
-func (g *GUI) systemLeft(gtx C, s *sysSnap, live *LiveSnap) D {
-	util, mhz, temp := float32(0), 0, 0
-	fanTemps := [3]int{} // CPU/GPU1/GPU2 当前温度(曲线叠加工作点)
-	if live != nil {
-		// 实时数据自采样:page6 实时区依赖 BIOS/XTU 通道(无 XTU 服务的机器恒零),
-		// 利用率=GetSystemTimes 差分、频率=powrprof、温度=EC 风扇包,全部自持。
-		util = float32(live.Util)
-		mhz, temp = live.FreqMHz, live.Temp
-		if mhz < 0 {
-			mhz = 0
-		}
-		if temp <= 0 {
-			temp = live.Live.CPU.Temp
-		}
-		fanTemps = [3]int{live.Live.CPU.Temp, live.Live.GPU1.Temp, live.Live.GPU2.Temp}
-	}
-	utilA := g.cpuDial.tick(util)
-	mhzText, utilText, tempText := "—", "—", "—"
-	if live != nil {
-		mhzText = numOrDash(mhz)
-		utilText = utilOrDash(live.Util)
-		tempText = numOrDash(temp)
-	}
+func metricBlock(gtx C, label, value string) D {
 	return col(gtx,
-		// CPU 大表盘(动画:指针平滑扫向目标)
-		func(gtx C) D {
-			return dialSized(gtx, 240, 220, utilA, 100, dialOpt{
-				ticks: 50, labels: []string{"0", "20", "40", "60", "80", "100"}, center: "CPU"})
-		},
-		vSpacer(4),
-		// 三格数字(动画平滑;三等分均匀分布,数字+标签成组:左组左对齐/中组居中/右组右对齐)
-		func(gtx C) D {
-			statCol := func(num string, numSize float32, lbl string, align layout.Alignment) layout.Widget {
-				return func(gtx C) D {
-					return layout.Flex{Axis: layout.Vertical, Alignment: align}.Layout(gtx,
-						layout.Rigid(func(gtx C) D { return bigNum(gtx, num, numSize) }),
-						layout.Rigid(func(gtx C) D { return txt(gtx, lbl, textStyle{Size: fsBody2, Col: colText3}) }),
-					)
-				}
-			}
-			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-				layout.Flexed(1, statCol(mhzText, fsStat, "MHz · 频率", layout.Start)),
-				layout.Flexed(1, statCol(utilText, fsStat, "利用率", layout.Middle)),
-				layout.Flexed(1, statCol(tempText, fsStat, "℃ · 温度", layout.End)),
-			)
-		},
-		vSpacer(18),
-		// 风扇模式(等分分段控件,单行更整齐) + 寂静模式开关
-		func(gtx C) D {
-			labels := make([]string, 0, 5)
-			cur := 0
-			for j := 0; j < 5; j++ {
-				labels = append(labels, fanModes[fanTabModes[j]])
-				if s.fanCfg.Mode == fanTabModes[j] {
-					cur = j
-				}
-			}
-			g.w.fanSeg.sel = cur // 以快照为准(控件只负责展示与点击)
-			var d D
-			var picked int
-			layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx C) D {
-					gtx.Constraints.Min.X = gtx.Constraints.Max.X
-					d, picked = g.w.fanSeg.Layout(gtx, labels)
-					// 段内点击与旧的 fanTab 语义一致:立刻下发风扇模式
-					if picked >= 0 {
-						g.fanTabPicked(picked)
-					}
-					return d
-				}),
-				layout.Rigid(func(gtx C) D { return hSpacer(sp16)(gtx) }),
-				layout.Rigid(func(gtx C) D { return switchBox(gtx, &g.w.noiseless) }),
-				layout.Rigid(func(gtx C) D {
-					return layout.Inset{Left: unit.Dp(sp8)}.Layout(gtx, func(gtx C) D {
-						return txt(gtx, "寂靜模式", textStyle{Size: fsBody2, Col: colText3})
-					})
-				}),
-			)
-			return D{Size: image.Pt(gtx.Constraints.Max.X, d.Size.Y)}
-		},
-		vSpacer(4),
-		func(gtx C) D {
-			return centerLabel(gtx, fmt.Sprintf("风扇转速控制 · 当前偏移 %d%%", s.fanCfg.Offset))
-		},
-		vSpacer(8),
-		// 风扇控制面板
-		func(gtx C) D {
-			return panel(gtx, "风扇转速控制", func(gtx C) D {
-				return col(gtx,
-					func(gtx C) D {
-						return labelRow(gtx, "自动偏移", func(gtx C) D {
-							return txt(gtx, fmt.Sprintf("%d%%", g.w.fanOffset.value()), textStyle{Size: fsBig, Col: colOk})
-						})
-					},
-					func(gtx C) D {
-						gtx.Constraints.Min.X = gtx.Constraints.Max.X
-						return g.w.fanOffset.layout(gtx)
-					},
-					vSpacer(12),
-					func(gtx C) D {
-						badgeTxt := "无计划"
-						if s.ad.Enabled {
-							badgeTxt = fmt.Sprintf("计划:%d天/%d时", s.ad.Days, s.ad.Hour)
-						}
-						if s.ad.Running {
-							badgeTxt += " · 运行中"
-						}
-						return col(gtx,
-							func(gtx C) D { return txt(gtx, badgeTxt, textStyle{Size: fsBody2, Col: colText3}) },
-							vSpacer(8),
-							func(gtx C) D {
-								run := func(gtx C) D { return actBtn(gtx, &g.w.dustRun, "立即除尘", btnPlain, false) }
-								apply := func(gtx C) D { return actBtn(gtx, &g.w.dustApply, "下发除尘计划", btnPlain, false) }
-								if gtx.Constraints.Max.X < gtx.Dp(300) {
-									return col(gtx, func(gtx C) D { return row(gtx, run) }, vSpacer(8),
-										func(gtx C) D { return row(gtx, apply) })
-								}
-								return row(gtx, run, hSpacer(12), apply)
-							})
-					},
-					vSpacer(12),
-					func(gtx C) D {
-						field := func(label string, n *numField, value int) layout.Widget {
-							return func(gtx C) D {
-								return row(gtx,
-									func(gtx C) D { return txt(gtx, label, textStyle{Size: fsBody2, Col: colText3}) },
-									hSpacer(8),
-									func(gtx C) D { n.sync(gtx, value); return numBox(gtx, n, 64) })
-							}
-						}
-						return col(gtx,
-							func(gtx C) D {
-								days, hour := field("周期(天)", &g.w.dustDays, s.ad.Days), field("执行(时)", &g.w.dustHour, s.ad.Hour)
-								if gtx.Constraints.Max.X < gtx.Dp(300) {
-									return col(gtx, days, vSpacer(10), hour)
-								}
-								return row(gtx, days, hSpacer(16), hour)
-							},
-							vSpacer(10),
-							func(gtx C) D {
-								return row(gtx,
-									func(gtx C) D { return switchBox(gtx, &g.w.dustResume) }, hSpacer(8),
-									func(gtx C) D { return txt(gtx, "唤醒补跑", textStyle{Size: fsBody2, Col: colText3}) })
-							})
-					},
-					vSpacer(16),
-					func(gtx C) D { return g.curveRow(gtx, s, fanTemps) },
-					vSpacer(10),
-					func(gtx C) D {
-						save := func(gtx C) D { return actBtn(gtx, &g.w.fanSave, "保存并启用自定义曲线", btnPri, false) }
-						reset := func(gtx C) D { return actBtn(gtx, &g.w.fanReset, "恢复默认曲线", btnPlain, false) }
-						if gtx.Constraints.Max.X < gtx.Dp(420) {
-							return col(gtx, func(gtx C) D { return row(gtx, save) }, vSpacer(10),
-								func(gtx C) D { return row(gtx, reset) })
-						}
-						return row(gtx, save, hSpacer(12), reset)
-					},
-				)
+		func(gtx C) D { return txt(gtx, value, textStyle{Size: fsMetric, Col: colText, Lines: 1}) },
+		vSpacer(sp4),
+		func(gtx C) D { return txt(gtx, label, textStyle{Size: fsBody2, Col: colText3}) })
+}
+
+func (g *GUI) systemOverview(gtx C, live *LiveSnap) D {
+	freq, util, temp := "—", "—", "—"
+	if live != nil {
+		freq, util, temp = mhzOrDash(live.FreqMHz), utilOrDash(live.Util), tempOrDash(live.Temp)
+	}
+	g.histMu.Lock()
+	tempH := append([]float64(nil), g.cpuTempH...)
+	utilH := append([]float64(nil), g.cpuUtilH...)
+	times := append([]time.Time(nil), g.cpuHistTimes...)
+	g.histMu.Unlock()
+	return panel(gtx, "CPU 实时总览", func(gtx C) D {
+		metrics := func(gtx C) D {
+			return layout.Flex{Alignment: layout.Start}.Layout(gtx,
+				layout.Flexed(1, func(gtx C) D { return metricBlock(gtx, "当前频率", freq) }),
+				layout.Rigid(hSpacer(sp12)),
+				layout.Flexed(1, func(gtx C) D { return metricBlock(gtx, "CPU 利用率", util) }),
+				layout.Rigid(hSpacer(sp12)),
+				layout.Flexed(1, func(gtx C) D { return metricBlock(gtx, "CPU 温度", temp) }))
+		}
+		chart := func(gtx C) D {
+			return drawMultiChart(gtx, 128, []chartSeries{
+				{data: tempH, times: times, max: 100, col: colWarn, label: "温度", unit: "℃"},
+				{data: utilH, times: times, max: 100, col: colAccent, label: "利用率", unit: "%"},
 			})
-		},
-	)
+		}
+		if gtx.Constraints.Max.X < gtx.Dp(820) {
+			return col(gtx, metrics, vSpacer(sp12), chart)
+		}
+		return formPair(gtx, metrics, chart)
+	})
+}
+
+// systemLeft 仅承载常用散热控制，不把高级编辑排在实时读数前面。
+func (g *GUI) systemLeft(gtx C, s *sysSnap, live *LiveSnap) D {
+	return card(gtx, cardOpt{title: "风扇控制", action: func(gtx C) D {
+		return pillBadge(gtx, fanModeName(s.fanCfg.Mode), colAccent)
+	}}, func(gtx C) D {
+		return col(gtx,
+			func(gtx C) D {
+				labels := make([]string, len(fanTabModes))
+				for i, mode := range fanTabModes {
+					labels[i] = fanModeName(mode)
+				}
+				g.w.fanSeg.sel = fanModeSelection(s.fanCfg.Mode)
+				d, picked := g.w.fanSeg.Layout(gtx, labels)
+				if picked >= 0 {
+					g.fanTabPicked(picked)
+				}
+				return d
+			},
+			vSpacer(sp12),
+			func(gtx C) D {
+				return controlRow(gtx, "寂静模式", func(gtx C) D { return switchBox(gtx, &g.w.noiseless) })
+			},
+			vSpacer(sp12),
+			func(gtx C) D {
+				return controlRow(gtx, "自动转速偏移", func(gtx C) D {
+					return txt(gtx, fmt.Sprintf("%d%%", g.w.fanOffset.value()), textStyle{Size: fsBig, Col: colOk})
+				})
+			},
+			func(gtx C) D {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				return g.w.fanOffset.layout(gtx)
+			},
+			func(gtx C) D {
+				return txt(gtx, "模式即时切换 · 偏移松手后应用", textStyle{Size: fsSmall, Col: colText3})
+			})
+	})
+}
+
+func (g *GUI) dustResumeSwitch(gtx C) D {
+	previous := g.w.dustResume.Value
+	dims := switchBox(gtx, &g.w.dustResume)
+	if previous != g.w.dustResume.Value {
+		g.w.dustResumeDirty = true
+	}
+	return dims
+}
+
+func (g *GUI) cancelCurveDrag() {
+	if g.curveDragFan >= 0 && g.curveDragFan < len(g.w.curveEd) {
+		delete(curvePointerIDs, &g.w.curveEd[g.curveDragFan])
+	}
+	g.curveDragFan, g.curveDragPt = -1, -1
 }
 
 // curveColumns 按最小可读宽度决定列数,余下宽度由各列等分。
@@ -323,34 +313,45 @@ func curveColumns(gtx C, avail int) int {
 // curveRow 最多三列,末行保持同样列宽;不会把第三张卡片压成零宽。
 func (g *GUI) curveRow(gtx C, s *sysSnap, fanTemps [3]int) D {
 	names := [3]string{"CPU", "GPU1", "GPU2"}
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	var available []int
+	for i, table := range s.tables {
+		if validFanTable(table) {
+			available = append(available, i)
+		} else if g.curveDragFan == i {
+			g.cancelCurveDrag()
+		}
+	}
+	if len(available) == 0 {
+		return txt(gtx, "未读取到有效曲线，暂时无法编辑；可尝试恢复默认后重新读取。", textStyle{Size: fsBody2, Col: colText3})
+	}
 	avail, gap := gtx.Constraints.Max.X, gtx.Dp(sp10)
-	cols := curveColumns(gtx, avail)
+	cols := min(curveColumns(gtx, avail), len(available))
 	usable := avail - (cols-1)*gap
 	var rows []layout.Widget
-	for start := 0; start < 3; start += cols {
+	for start := 0; start < len(available); start += cols {
 		if start > 0 {
-			rows = append(rows, vSpacer(16))
+			rows = append(rows, vSpacer(sp16))
 		}
 		start := start
 		rows = append(rows, func(gtx C) D {
 			var kids []layout.FlexChild
-			for j := 0; j < cols && start+j < 3; j++ {
+			for j := 0; j < cols && start+j < len(available); j++ {
 				if j > 0 {
 					kids = append(kids, layout.Rigid(hSpacerSP(gap)))
 				}
-				i := start + j
-				// 累计取整,第一行连同间距准确填满分配宽度。
+				i := available[start+j]
 				w := usable*(j+1)/cols - usable*j/cols
 				kids = append(kids, layout.Rigid(func(gtx C) D {
-					gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
-					gtx.Constraints.Min.Y = 0
+					gtx.Constraints.Min = image.Pt(w, 0)
+					gtx.Constraints.Max.X = w
 					return col(gtx,
 						func(gtx C) D { return txt(gtx, names[i]+" 曲线", textStyle{Size: fsBody2, Col: colText2}) },
-						vSpacer(8),
+						vSpacer(sp8),
 						func(gtx C) D { return g.curveEditor(gtx, i, s, fanTemps[i]) })
 				}))
 			}
-			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, kids...)
+			return layout.Flex{Alignment: layout.Start}.Layout(gtx, kids...)
 		})
 	}
 	return col(gtx, rows...)
@@ -513,164 +514,94 @@ func gridPair(gtx C, l, r layout.Widget) D {
 }
 
 func (g *GUI) systemRight(gtx C, s *sysSnap, live *LiveSnap) D {
-	kbDuty, kbRpm, kbTemp := 0, 0, 0
-	gDuty, gRpm, gTemp := 0, 0, 0
-	if live != nil {
-		kbDuty, kbRpm, kbTemp = live.Live.CPU.Duty, live.Live.CPU.RPM, live.Live.CPU.Temp
-		gDuty, gRpm, gTemp = live.Live.GPU1.Duty, live.Live.GPU1.RPM, live.Live.GPU1.Temp
-	}
-	gpuDead := gDuty == 0 && gRpm == 0 && gTemp == 0 // dGPU 断电(安静/安静增强)时 EC 全零
-
-	// ---- 半宽面板部件 ----
-	fanPanel := func(gtx C) D {
-		return panel(gtx, "风扇转速", func(gtx C) D {
-			dialCol := func(rpm, duty, temp int, anim *animVal, name string) layout.Widget {
-				return func(gtx C) D {
-					gtx.Constraints.Max.X = gtx.Dp(132)
-					gtx.Constraints.Min.X = gtx.Constraints.Max.X
-					return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx C) D {
-							return dialSized(gtx, 128, 118, anim.tick(float32(duty)), 100,
-								dialOpt{ticks: 24, color: pal.Lime, center: fmt.Sprintf("%d%%", duty)})
-						}),
-						layout.Rigid(func(gtx C) D {
-							if rpm == 0 && temp == 0 {
-								return txt(gtx, name+" 无数据", textStyle{Size: fsSmall, Col: colText3})
-							}
-							return col(gtx,
-								func(gtx C) D {
-									return txt(gtx, fmt.Sprintf("%s · %d RPM", name, rpm), textStyle{Size: fsSmall, Col: colText2})
-								},
-								func(gtx C) D { return txt(gtx, fmt.Sprintf("%d ℃", temp), textStyle{Size: fsSmall, Col: colText3}) })
-						}),
-					)
+	return panel(gtx, "风扇实时状态", func(gtx C) D {
+		cpu, gpu := FanPulse{}, FanPulse{}
+		if live != nil {
+			cpu, gpu = live.Live.CPU, live.Live.GPU1
+		}
+		readout := func(name string, p FanPulse) layout.Widget {
+			return func(gtx C) D {
+				rpm, detail := "—", "等待遥测数据"
+				if live != nil {
+					detail = "EC 未返回风扇遥测"
 				}
-			}
-			return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceAround}.Layout(gtx,
-				layout.Rigid(dialCol(kbRpm, kbDuty, kbTemp, &g.fanCpuDial, "CPU")),
-				layout.Rigid(dialCol(gRpm, gDuty, gTemp, &g.fanGpuDial, "GPU")),
-			)
-		})
-	}
-	gpuPanel := func(gtx C) D {
-		return panel(gtx, "GPU 资讯", func(gtx C) D {
-			readyTxt := "未就绪"
-			if s.gpu.Ready {
-				readyTxt = "就绪"
-			}
-			if gpuDead {
+				if p.RPM > 0 || p.Duty > 0 || p.Temp > 0 {
+					rpm = fmt.Sprintf("%d RPM", p.RPM)
+					detail = fmt.Sprintf("%s · 占空比 %d%%", tempOrDash(p.Temp), p.Duty)
+				}
 				return col(gtx,
-					func(gtx C) D {
-						return badge(gtx, "独显遥测不可用", "warn")
-					},
-					vSpacer(4),
-					func(gtx C) D {
-						return txt(gtx, "EC 未返回温度或转速,不能据此判断独显电源状态", textStyle{Size: fsSmall, Col: colText3})
-					},
-					vSpacer(4),
-					func(gtx C) D { return kvRow(gtx, "NVAPI", readyTxt) },
-				)
+					func(gtx C) D { return metricBlock(gtx, name+" 风扇", rpm) },
+					vSpacer(sp8),
+					func(gtx C) D { return txt(gtx, detail, textStyle{Size: fsBody2, Col: colText3}) })
 			}
-			return col(gtx,
-				func(gtx C) D {
-					if s.gpu.BaseClock > 0 {
-						return col(gtx,
-							func(gtx C) D { return kvRow(gtx, "时序", fmt.Sprintf("%d MHz", s.gpu.BaseClock)) },
-							func(gtx C) D { return dotBar(gtx, clamp01(float32(s.gpu.BaseClock)/3000), true) })
-					}
-					return kvRow(gtx, "时序", "—")
-				},
-				vSpacer(5),
-				func(gtx C) D { return kvRow(gtx, "GPU 温度", fmt.Sprintf("%d ℃", gTemp)) },
-				func(gtx C) D { return dotBar(gtx, clamp01(float32(gTemp)/100), false) },
-				vSpacer(5),
-				func(gtx C) D { return kvRow(gtx, "风扇占空", fmt.Sprintf("%d %%", gDuty)) },
-				func(gtx C) D { return dotBar(gtx, clamp01(float32(gDuty)/100), false) },
-				vSpacer(5),
-				func(gtx C) D { return kvRow(gtx, "NVAPI", readyTxt) },
-			)
-		})
-	}
-	sysPanel := func(gtx C) D {
-		return panel(gtx, "系统资讯", func(gtx C) D {
-			return col(gtx,
-				func(gtx C) D { return kvRow(gtx, "CPU", orDash(s.st.CPU)) },
-				func(gtx C) D { return kvRow(gtx, "核心", fmt.Sprintf("%d", s.st.Cores)) },
-				func(gtx C) D { return kvRow(gtx, "产品", s.st.Manufacturer+" "+s.st.Product) },
-				func(gtx C) D { return kvRow(gtx, "BIOS", orDash(s.st.BIOS)) },
-				func(gtx C) D { return kvRow(gtx, "键盘灯", kbTypeName(int(s.st.KBType))) },
-			)
-		})
-	}
-	prefPanel := func(gtx C) D {
-		return panel(gtx, "偏好", func(gtx C) D {
-			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-				layout.Flexed(1, func(gtx C) D { return g.tileGrid(gtx, s) }),
-			)
-		})
-	}
-	cfgPanel := func(gtx C) D {
-		return panel(gtx, "配置", func(gtx C) D {
-			gpuName := []string{"", "仅集显", "仅独显", "MS Hybrid", "动态"}
-			gn := ""
-			if s.pref.GPUSwitch.Current >= 0 && s.pref.GPUSwitch.Current < len(gpuName) {
-				gn = gpuName[s.pref.GPUSwitch.Current]
-			}
-			return col(gtx,
-				func(gtx C) D {
-					return row(gtx, func(gtx C) D { return txt(gtx, "蓝光", textStyle{Size: fsBody2, Col: colText3}) },
-						hSpacer(6),
-						func(gtx C) D {
-							return txt(gtx, fmt.Sprintf("%d/10", g.w.blSlider.value()), textStyle{Size: fsBody, Col: colOk})
-						})
-				},
-				func(gtx C) D { return g.w.blSlider.layout(gtx) },
-				vSpacer(6),
-				func(gtx C) D {
-					return col(gtx,
-						func(gtx C) D {
-							return row(gtx, func(gtx C) D { return txt(gtx, "GPU 模式", textStyle{Size: fsBody2, Col: colText3}) },
-								hSpacer(6), func(gtx C) D { return badge(gtx, gn, "") })
-						},
-						vSpacer(4),
-						func(gtx C) D {
-							// 包一层 row:col 的 Rigid 会把按钮拉伸到全宽
-							return row(gtx, func(gtx C) D { return actBtn(gtx, &g.w.gpuSwitch, "切换…", btnPlain, false) })
-						},
-					)
-				},
-			)
-		})
-	}
+		}
+		return col(gtx,
+			func(gtx C) D {
+				if gtx.Constraints.Max.X < gtx.Dp(360) {
+					return col(gtx, readout("CPU", cpu), vSpacer(sp16), readout("GPU", gpu))
+				}
+				return layout.Flex{Alignment: layout.Start}.Layout(gtx,
+					layout.Flexed(1, readout("CPU", cpu)), layout.Rigid(hSpacer(sp16)), layout.Flexed(1, readout("GPU", gpu)))
+			},
+			vSpacer(sp16),
+			func(gtx C) D { return kvRow(gtx, "GPU 基础频率", mhzOrDash(s.gpu.BaseClock)) },
+			func(gtx C) D { return kvRow(gtx, "GPU 状态", sel2(s.gpu.Ready, "已就绪", "未就绪")) })
+	})
+}
 
-	// ---- 组装:全宽监控 + 全宽风扇 + 两对半宽(默认一屏显示完) ----
-	return col(gtx,
-		func(gtx C) D {
-			return panel(gtx, "CPU 监控", func(gtx C) D {
-				g.histMu.Lock()
-				tempH := append([]float64(nil), g.cpuTempH...)
-				utilH := append([]float64(nil), g.cpuUtilH...)
-				g.histMu.Unlock()
-				return col(gtx,
+func (g *GUI) systemMaintenance(gtx C, s *sysSnap) D {
+	summary := "未设置除尘计划"
+	if s.ad.Enabled {
+		summary = fmt.Sprintf("每 %d 天 · %02d:00 执行", s.ad.Days, s.ad.Hour)
+	}
+	if s.ad.Running {
+		summary += " · 运行中"
+	}
+	return disclosurePanel(gtx, &g.w.dustPanel, "除尘维护", summary, func(gtx C) D {
+		return col(gtx,
+			func(gtx C) D {
+				return formPair(gtx,
 					func(gtx C) D {
-						return drawMultiChart(gtx, 112, []chartSeries{
-							{data: tempH, max: 100, col: pal.Yellow, label: "温度℃"},
-							{data: utilH, max: 100, col: pal.Cyan, label: "利用率%"},
-						})
+						return fieldBlock(gtx, "执行周期（天）", func(gtx C) D { g.w.dustDays.sync(gtx, s.ad.Days); return numBox(gtx, &g.w.dustDays, 86) })
 					},
 					func(gtx C) D {
-						freq := "—"
-						if live != nil {
-							freq = mhzOrDash(live.FreqMHz)
-						}
-						return txt(gtx, fmt.Sprintf("当前频率 %s · 每秒采样,最近 1 分钟", freq), textStyle{Size: fsSmall, Col: colText3})
+						return fieldBlock(gtx, "执行时间（时）", func(gtx C) D { g.w.dustHour.sync(gtx, s.ad.Hour); return numBox(gtx, &g.w.dustHour, 86) })
 					})
+			},
+			vSpacer(sp12),
+			func(gtx C) D {
+				return controlRow(gtx, "唤醒后补执行", func(gtx C) D { return g.dustResumeSwitch(gtx) })
+			},
+			vSpacer(sp12),
+			func(gtx C) D {
+				return row(gtx,
+					func(gtx C) D { return actBtn(gtx, &g.w.dustRun, "立即除尘", btnPlain, false) },
+					hSpacer(sp12),
+					func(gtx C) D { return actBtn(gtx, &g.w.dustApply, "应用计划", btnPri, false) })
 			})
-		},
-		fanPanel,
-		func(gtx C) D { return gridPair(gtx, gpuPanel, sysPanel) },
-		func(gtx C) D { return gridPair(gtx, prefPanel, cfgPanel) },
-	)
+	})
+}
+
+func (g *GUI) systemDetails(gtx C, s *sysSnap, live *LiveSnap) D {
+	return disclosurePanel(gtx, &g.w.detailPanel, "设备详情与快捷设置", "硬件信息、键盘与显示偏好", func(gtx C) D {
+		return col(gtx,
+			func(gtx C) D { return kvRow(gtx, "CPU", orDash(s.st.CPU)) },
+			func(gtx C) D { return kvRow(gtx, "核心数", fmt.Sprintf("%d", s.st.Cores)) },
+			func(gtx C) D { return kvRow(gtx, "设备", s.st.Manufacturer+" "+s.st.Product) },
+			func(gtx C) D { return kvRow(gtx, "BIOS", orDash(s.st.BIOS)) },
+			func(gtx C) D { return kvRow(gtx, "键盘灯", kbTypeName(int(s.st.KBType))) },
+			vSpacer(sp16),
+			func(gtx C) D { return g.tileGrid(gtx, s) },
+			vSpacer(sp8),
+			func(gtx C) D {
+				return controlRow(gtx, "蓝光过滤", func(gtx C) D {
+					return txt(gtx, fmt.Sprintf("%d / 10", g.w.blSlider.value()), textStyle{Size: fsBody, Col: colOk})
+				})
+			},
+			func(gtx C) D { return g.w.blSlider.layout(gtx) },
+			vSpacer(sp8),
+			func(gtx C) D { return actBtn(gtx, &g.w.gpuSwitch, "更多偏好与 GPU 模式", btnPlain, false) })
+	})
 }
 
 // tileGrid 偏好磁贴(半宽面板内 2 列 × 3 行,紧凑排布)。
@@ -682,7 +613,7 @@ func (g *GUI) tileGrid(gtx C, s *sysSnap) D {
 		on  bool
 	}
 	defs := []tileDef{
-		{&g.w.tileWin, "pf", "Win 键锁", s.pref.Keyboard.WinKey},
+		{&g.w.tileWin, "pf", "Win 键启用", s.pref.Keyboard.WinKey},
 		{&g.w.tileFnWin, "fk", "Win-Fn 交换", s.pref.Keyboard.FnWin},
 		{&g.w.tileFnLock, "kb", "Fn 键锁", s.pref.Keyboard.FnLock},
 		{&g.w.tileTurbo, "en", "涡轮风扇", s.opts.TurboFan},

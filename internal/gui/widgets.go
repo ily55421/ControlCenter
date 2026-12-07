@@ -11,27 +11,31 @@ type widgets struct {
 	winMin, winMax, winClose widget.Clickable
 
 	// 系统监控
-	systemSource *sysSnap
-	modeTab      [5]widget.Clickable
-	fanSeg       segmented // 风扇模式分段控件(单行等分,取代零散标签)
-	noiseless    widget.Bool
-	tileWin      widget.Clickable // 偏好磁贴
-	tileFnWin    widget.Clickable
-	tileFnLock   widget.Clickable
-	tileTurbo    widget.Clickable
-	tileDTT      widget.Clickable
-	tileLow      widget.Clickable
-	fanOffset    *neonSlider
-	blSlider     *neonSlider
-	dustRun      widget.Clickable
-	dustApply    widget.Clickable
-	dustDays     numField
-	dustHour     numField
-	dustResume   widget.Bool
-	fanSave      widget.Clickable
-	fanReset     widget.Clickable
-	curveEd      [3][6]numField // 3 风扇 × (T1..T3, D1..D3)
-	gpuSwitch    widget.Clickable
+	systemSource    *sysSnap
+	modeTab         [5]widget.Clickable
+	fanSeg          segmented // 风扇模式分段控件(单行等分,取代零散标签)
+	noiseless       widget.Bool
+	tileWin         widget.Clickable // 偏好磁贴
+	tileFnWin       widget.Clickable
+	tileFnLock      widget.Clickable
+	tileTurbo       widget.Clickable
+	tileDTT         widget.Clickable
+	tileLow         widget.Clickable
+	fanOffset       *neonSlider
+	blSlider        *neonSlider
+	dustRun         widget.Clickable
+	dustApply       widget.Clickable
+	dustDays        numField
+	dustHour        numField
+	dustResume      widget.Bool
+	dustResumeDirty bool
+	fanSave         widget.Clickable
+	fanReset        widget.Clickable
+	curveEd         [3][6]numField // 3 风扇 × (T1..T3, D1..D3)
+	gpuSwitch       widget.Clickable
+	curvePanel      disclosureState
+	dustPanel       disclosureState
+	detailPanel     disclosureState
 
 	// LED 设备
 	kbSource   *KBStateOut
@@ -73,6 +77,7 @@ type widgets struct {
 	ecoreEd                                     [16]numField
 	cpuApplyB                                   confirmBtn
 	cpuDefB                                     confirmBtn
+	cpuCorePanel                                disclosureState
 
 	// GPU 超频
 	gc0, gm0, gc1, gm1 *neonSlider
@@ -174,4 +179,14 @@ func (g *GUI) initWidgets() {
 	w.es1e.init(6)
 	w.es2s.init(12)
 	w.es2e.init(14)
+}
+
+// syncDustResume 在后台快照刷新时保留尚未应用的开关草稿。
+func (w *widgets) syncDustResume(saved bool) {
+	if w.dustResumeDirty && w.dustResume.Value == saved {
+		w.dustResumeDirty = false
+	}
+	if !w.dustResumeDirty {
+		w.dustResume.Value = saved
+	}
 }
